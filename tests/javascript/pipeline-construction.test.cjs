@@ -8,17 +8,24 @@ const script = readFileSync(resolve(__dirname, "../../simulator/legowalkers_sim/
 const cardCode = script.slice(script.indexOf("    function constructionLive("), script.indexOf("    function startupCard("));
 class Element {
   constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.textContent = ""; }
-  append(...children) { this.children.push(...children); }
+  append(...children) {
+    this.children.push(...children.map(child => {
+      if (typeof child !== "string") return child;
+      const node = new Element("#text");
+      node.textContent = child;
+      return node;
+    }));
+  }
   setAttribute(name, value) { (this.attributes ||= {})[name] = value; }
 }
 const nodes = root => [root, ...root.children.flatMap(nodes)];
 const text = root => nodes(root).map(node => node.textContent).join(" ");
-function render(trace, stage = "building") {
+function render(trace, stage = "building", animation = null) {
   const context = vm.createContext({document: {createElement: tag => new Element(tag),
     createElementNS: (_, tag) => new Element(tag)}});
   vm.runInContext(cardCode, context);
   return context.pipelineCard({key: "proposal-3", proposal: 3, birth: 1, category: "4-feet",
-    stage, history: "forest.html#proposal-3", visuals: {}, parentPreview: true, construction: trace}, "/versions/v0042/");
+    stage, animation, history: "forest.html#proposal-3", visuals: {}, parentPreview: true, construction: trace}, "/versions/v0042/");
 }
 test("planning trace exposes rejected builder attempts and correctly scoped report links", () => {
   const card = render({tracked: true, operation: "gear-reduction", counts: {
@@ -36,6 +43,21 @@ test("legacy proposals explicitly distinguish saved results from live planning",
   const card = render({tracked: false, events: [], operation: null, counts: null, report: null});
   assert.match(text(card), /no live planning trace/);
   assert.match(text(card), /no stages are inferred/);
+});
+
+test("animation badges preserve evaluation stage and expose render failures separately", () => {
+  for (const [status, label] of [["queued","Animation queued"], ["rendering","Animation rendering"],
+      ["complete","Animation ready"], ["failed","Animation rendering failed"]]) {
+    const card = render(null, "complete", {status, error:status === "failed" ? "Blender failed." : null});
+    assert.match(text(card), /4-feet · complete/);
+    assert(text(card).includes(label));
+    const badge = nodes(card).find(node => node.dataset.liveKey === "animation-activity");
+    assert.equal(badge.textContent, label);
+    if (status === "failed") {
+      assert.match(text(card), /Blender failed/);
+      assert.match(badge.className, /bad/);
+    }
+  }
 });
 
 test("live construction shows actual proof, scoped geometry, conflicts and stopped snapshot status", () => {

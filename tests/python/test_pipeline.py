@@ -590,11 +590,13 @@ def test_trial_state_replaces_stale_preflight_detail_without_rewriting_events(ar
     assert snapshot(archive)["recent"][0]["detail"] == "Simulation completed."
     with archive.db:
         archive.db.execute("INSERT INTO render_jobs(evaluation,design,status) VALUES (?,?,'rendering')", (trial, design))
-    assert stages(snapshot(archive))["rendering"]["items"][0]["detail"] == "Rendering simulation animation."
+    item = snapshot(archive)["recent"][0]
+    assert item["stage"] == "complete" and item["detail"] == "Simulation completed."
+    assert item["animation"] == {"status": "rendering", "error": None}
     assert archive.db.execute("SELECT detail FROM pipeline_events WHERE birth=?", (birth,)).fetchone()[0] == waiting
 
 
-@pytest.mark.parametrize("rendering", [False, True])
+@pytest.mark.parametrize("rendering", [None, "queued", "rendering", "complete", "failed"])
 @pytest.mark.parametrize("qualified", [False, True])
 def test_completed_cards_show_recorded_qualification_even_while_rendering(archive, rendering, qualified):
     birth, design = candidate(archive)
@@ -609,14 +611,34 @@ def test_completed_cards_show_recorded_qualification_even_while_rendering(archiv
     archive.finish(trial, measured)
     if rendering:
         with archive.db:
-            archive.db.execute("INSERT INTO render_jobs(evaluation,design,status) VALUES (?,?,'rendering')", (trial, design))
+            archive.db.execute("INSERT INTO render_jobs(evaluation,design,status,error) VALUES (?,?,?,?)",
+                               (trial, design, rendering, "Blender failed." if rendering == "failed" else None))
     before = list(archive.db.iterdump())
     value = snapshot(archive)
-    item = stages(value)["rendering"]["items"][0] if rendering else value["recent"][0]
+    item = value["recent"][0]
     assert item["qualification"] == {
         "qualified": qualified, "rejectionReasons": measured["metrics"]["rankingRejectionReasons"]}
-    assert item["stage"] == ("rendering" if rendering else "complete")
+    assert item["stage"] == "complete"
+    expected = {"status": rendering, "error": "Blender failed." if rendering == "failed" else None} if rendering else None
+    assert item["animation"] == expected
+    assert value["finished"]["walkers"][0]["animation"] == expected
+    assert "rendering" not in stages(value)
+    if qualified:
+        assert value["qualified"]["items"][0]["animation"] == expected
     assert list(archive.db.iterdump()) == before
+
+
+def test_animation_activity_does_not_replace_running_or_failed_simulation(archive):
+    birth, design = candidate(archive)
+    trial = archive.reserve(birth)
+    with archive.db:
+        archive.db.execute("INSERT INTO render_jobs(evaluation,design,status) VALUES (?,?,'rendering')", (trial, design))
+    item = stages(snapshot(archive))["simulating"]["items"][0]
+    assert item["animation"]["status"] == "rendering" and item["qualification"] is None
+    archive.finish(trial, error="Simulation failed.", status="failed")
+    item = snapshot(archive)["recent"][0]
+    assert item["stage"] == "failed" and item["detail"] == "Simulation failed."
+    assert item["animation"]["status"] == "rendering" and item["qualification"] is None
 
 
 def test_unfinished_and_failed_trials_do_not_claim_a_qualification_verdict(archive):

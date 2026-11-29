@@ -158,6 +158,11 @@ construction history. Screening and later stages do not label a finished local
 construction as a live builder or claim it is still enumerating; awaiting the
 external oracle is distinct from local search.
 
+Animation rendering is a separate activity, not a lifecycle stage. Cards and
+the compact walker board show queued, rendering, ready or failed animation
+badges while retaining the robot's evaluation stage and qualification verdict.
+Render failures are reported separately from simulation failures.
+
 Carry-forward tries up to four centering/layer alternatives, not four identical
 retries. Each effective request is fingerprinted with its complete request and
 construction/oracle scope; an already-searched identity is skipped before search.

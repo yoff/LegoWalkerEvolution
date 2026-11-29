@@ -24,7 +24,6 @@ STAGES = {
     "ready": "Ready for simulation",
     "gating": "Cheap simulation gate",
     "simulating": "Simulating",
-    "rendering": "Rendering animation",
     "paused": "Paused",
     "user-parent": "User-contributed parent (unmeasured)",
 }
@@ -41,7 +40,6 @@ class PipelineStage(str, Enum):
     READY = "ready"
     GATING = "gating"
     SIMULATING = "simulating"
-    RENDERING = "rendering"
     PAUSED = "paused"
     USER_PARENT = "user-parent"
     COMPLETE = "complete"
@@ -304,11 +302,16 @@ def visuals(directory, design):
 def qualified_walkers(db, directory, *, prefix="", version=None):
     from .gallery import display_result, relative
 
+    jobs = ("render_jobs" if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='render_jobs'").fetchone()
+        else "(SELECT NULL AS evaluation,NULL AS status,NULL AS error WHERE 0)")
     items = []
-    for row in db.execute("""
-        SELECT e.id AS trial,e.birth,e.result,e.completed,b.design,d.category,d.genome,p.definition
+    for row in db.execute(f"""
+        SELECT e.id AS trial,e.birth,e.result,e.completed,b.design,d.category,d.genome,p.definition,
+               j.status AS animation_status,j.error AS animation_error
         FROM evaluations e JOIN births b ON b.id=e.birth JOIN designs d ON d.id=b.design
         JOIN protocols p ON p.id=e.protocol JOIN run r ON r.protocol=e.protocol
+        LEFT JOIN {jobs} j ON j.evaluation=e.id
         WHERE e.status='complete' ORDER BY e.id DESC
     """):
         result = display_result(row, json.loads(row["definition"]))
@@ -325,6 +328,8 @@ def qualified_walkers(db, directory, *, prefix="", version=None):
             "speedMmPerSecond": 1000 * result["metrics"]["speedMetersPerSecond"],
             "forwardMeters": result["metrics"]["forwardMeters"],
             "video": relative(video, directory / "index.html") if video.is_file() else None,
+            "animation": {"status": row["animation_status"], "error": row["animation_error"]}
+                         if row["animation_status"] is not None else None,
         })
     return items
 
@@ -344,6 +349,7 @@ def compact_walker(item, names):
         "parentPreview": bool(item.get("parentPreview")),
         "qualification": item.get("qualification"),
         "contributions": item.get("contributions", []),
+        "animation": item.get("animation"),
     }
 
 
@@ -373,7 +379,8 @@ def _snapshot(db, directory, *, running, tracked, limit):
                coalesce(w.log,a.log,s.log) AS log,p.stage AS pipeline_stage,p.detail AS pipeline_detail,
                a.id AS gate_attempt,a.status AS gate_status,a.error AS gate_error,
                j.status AS preview_status,j.error AS preview_error,
-               r.status AS animation_status,e.completed AS measured_at,p.created AS stage_at
+               r.status AS animation_status,r.error AS animation_error,
+               e.completed AS measured_at,p.created AS stage_at
         FROM births b JOIN designs d ON d.id=b.design
         LEFT JOIN evaluations e ON e.birth=b.id
         LEFT JOIN {attempts} a ON a.birth=b.id
@@ -423,8 +430,6 @@ def _snapshot(db, directory, *, running, tracked, limit):
         stage = row["pipeline_stage"] or "queued"
         if row["trial_status"] == "running":
             stage = "simulating"
-        elif row["animation_status"] == "rendering":
-            stage = "rendering"
         elif row["trial_status"] is not None:
             stage = row["trial_status"]
         elif row["gate_status"] is not None:
@@ -437,7 +442,6 @@ def _snapshot(db, directory, *, running, tracked, limit):
             "simulating": "Simulation running.",
             "gating": "Cheap prefix running; no full-simulation slot reserved.",
             "complete": "Simulation completed.",
-            "rendering": "Rendering simulation animation.",
             "paused": "Pipeline paused.",
         }.get(stage, "")
         item = {
@@ -449,6 +453,8 @@ def _snapshot(db, directory, *, running, tracked, limit):
             "visuals": visuals(directory, row["design"]),
             "previewStatus": row["preview_status"],
             "previewError": row["preview_error"],
+            "animation": {"status": row["animation_status"], "error": row["animation_error"]}
+                         if row["animation_status"] is not None else None,
             "history": f"history/{row['id']:04d}.html",
             "updated": row["measured_at"] or row["stage_at"] or row["created"],
             "qualification": None,

@@ -6,6 +6,7 @@ const vm = require("node:vm");
 
 const script = readFileSync(resolve(__dirname, "../../simulator/legowalkers_sim/dashboard.js"), "utf8");
 const renderCode = script.slice(script.indexOf("    function renderPipeline("), script.indexOf("    async function update("));
+const animationCode = script.slice(script.indexOf("    function animationBadge("), script.indexOf("    function pipelineCard("));
 const revealCode = script.slice(script.indexOf("    function revealSection("),
   script.indexOf('    addEventListener("hashchange", () => revealSection'));
 
@@ -45,11 +46,24 @@ function harness(pipeline) {
     pipelineCard: () => new Element("li"), startupCard: () => new Element("li"),
     previewStatus: {}, previewError: {}, previewLog: {}, previewRetry: {},
   });
-  vm.runInContext(revealCode + renderCode, context);
+  vm.runInContext(revealCode + animationCode + renderCode, context);
   context.renderPipeline({campaign: true, version: "v0052", pipeline,
     assemblyPreviews: {available: true, counts: {}}});
   return {root, context};
 }
+
+test("animation stays a badge on a finished qualified walker, not a separate board lane", () => {
+  const walker = make("birth-1", {stage:"complete", qualification:{qualified:true},
+    animation:{status:"rendering",error:null}});
+  const {root} = harness({stages:[], recent:[walker], finished:{count:1,walkers:[walker]}});
+  const lane = byId(root, "pipeline-board-recent");
+  const badge = all(lane).find(node => node.dataset.liveKey === "animation-activity");
+  assert.equal(badge.textContent, "Animation rendering");
+  const outcome = all(lane).find(node => node.className === "pipeline-outcome");
+  assert.equal(outcome.dataset.outcome, "qualified");
+  assert(!byId(root, "pipeline-board-rendering"));
+  assert.equal(all(lane).filter(node => node.className === "pipeline-mini").length, 1);
+});
 
 test("overview links to compact stages, thumbnails to scoped details, and empty stages remain navigable", () => {
   const walkers = [make("birth-1"), make("birth-2", {visuals: {diagram: "designs/other/candidate/cycle.svg"}}),

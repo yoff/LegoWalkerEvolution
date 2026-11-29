@@ -367,6 +367,17 @@
         card.append(section);
     }
 
+    function animationBadge(animation) {
+        const badge = document.createElement("span");
+        badge.dataset.liveKey = "animation-activity";
+        badge.className = `pill${animation.status === "failed" ? " bad" : ""}`;
+        const labels = {queued:"Animation queued", rendering:"Animation rendering",
+            complete:"Animation ready", failed:"Animation rendering failed"};
+        badge.textContent = labels[animation.status] || `Animation: ${animation.status}`;
+        badge.title = animation.error || "Animation activity is independent of evaluation and qualification.";
+        return badge;
+    }
+
     function pipelineCard(item, prefix, recent = false) {
         const card = document.createElement("li");
         card.className = "active-trial-card";
@@ -381,6 +392,13 @@
         description.className = "muted";
         description.textContent = `${item.category} · ${item.stage}${item.pid ? ` · process ${item.pid}` : ""}`;
         card.append(heading, description);
+        if (item.animation) {
+            const activity = document.createElement("p");
+            activity.dataset.liveKey = "animation-status";
+            activity.append(animationBadge(item.animation));
+            if (item.animation.error) activity.append(` ${item.animation.error}`);
+            card.append(activity);
+        }
         if (item.repairs?.length) {
             const repairs = document.createElement("p");
             repairs.dataset.liveKey = "repair-births";
@@ -768,7 +786,9 @@
                 const label = document.createElement("span");
                 label.className = "pipeline-mini-label";
                 label.textContent = name;
-                link.append(pictureBox, label); row.append(link); list.append(row);
+                link.append(pictureBox, label);
+                if (item.animation) link.append(animationBadge(item.animation));
+                row.append(link); list.append(row);
             }
             if (!stage.walkers.length) {
                 const note = document.createElement("p");

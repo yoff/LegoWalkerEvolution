@@ -123,13 +123,14 @@ def motion_construction_progress(directory, root, *, running):
         live = json.loads(path.read_text())
         if (live["schemaVersion"] != 1 or live["dynamicTrials"] != 0
                 or not isinstance(live["requestId"], str) or len(live["requestId"]) != 64
+                or not isinstance(live["status"], str)
                 or not isinstance(live["proof"]["goals"], list) or not isinstance(live["proof"]["steps"], list)
                 or not isinstance(live["search"]["visited"], int)):
             raise ValueError("Invalid construction snapshot contract.")
         datetime.fromisoformat(live["updated"])
     except (KeyError, TypeError, ValueError) as error:
         raise AdapterError(f"Invalid live construction snapshot: {path}: {error}") from error
-    live["workerRunning"] = running
+    live["workerRunning"] = running and live["status"] == "searching"
     result_path = root / "result.json"
     attempts = json.loads(result_path.read_text())["attempts"] if result_path.is_file() else []
     return {
@@ -252,7 +253,7 @@ def startup_snapshot(db, running, directory=None, *, admissions=False):
             items[-1]["visuals"] = visuals(directory, birth["design"]) if birth else {}
             items[-1]["construction"] = motion_construction_progress(
                 directory, directory / "user-motion-builds" / row["task"],
-                running=running and status == "running")
+                running=running and status == "running" and row["detail"].partition(":")[0] in ("planning", "building"))
     return {"tracked": bool(rows), "items": items, "counts": dict(counts)}
 
 

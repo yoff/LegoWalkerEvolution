@@ -235,20 +235,67 @@
         return value;
     }
 
-    function constructionLive(card, trace, prefix) {
+    function constructionLive(card, trace, prefix, stage) {
         const live = trace.live;
+        const active = live.workerRunning && live.status === "searching" && ["planning", "building"].includes(stage);
         const section = document.createElement("section");
         section.dataset.liveKey = "live-construction";
         const heading = document.createElement("h5");
-        heading.textContent = "Current construction term and constraints";
+        heading.textContent = `${active ? "Current" : "Saved"} construction term and constraints`;
         const status = document.createElement("p");
         const age = Math.max(0, Math.floor((Date.now() - Date.parse(live.updated)) / 1000));
-        status.textContent = `${live.workerRunning ? "Live worker" : "Saved snapshot; worker stopped"} · ${live.status} · snapshot ${age}s ago · ${live.search.visited}/${live.search.maximumStates} states; ${live.search.frontier} queued; ${live.search.pruned} pruned. ${live.detail}`;
+        const lifecycle = active ? "Live construction worker" : live.status === "awaiting-oracle"
+            ? "Local construction finished; external screening/admission is separate"
+            : "Saved snapshot; worker stopped";
+        status.textContent = `${lifecycle} · ${live.status} · snapshot ${age}s ago · ${live.search.visited}/${live.search.maximumStates} states; ${live.search.frontier} queued; ${live.search.pruned} pruned. ${live.detail}`;
         section.append(heading, status);
-        if (live.inspection) {
-            const inspection = live.inspection;
+        if (active && live.chosenProduction) {
+            const choice = live.chosenProduction;
+            const selection = document.createElement("p");
+            selection.textContent = `Exploring ${choice.goal} choice ${choice.index} of ${choice.total} in its enumerated domain · ${choice.rule} [${choice.choice.slice(0,12)}]. This identifies the selected alternative, not the number of alternatives already tried.`;
+            section.append(selection);
+        }
+        if (active && live.activity) {
+            const activity = live.activity;
+            const phases = {enumerating:"Enumerating choices", preparing:"Preparing motion",
+                planning:"Planning joint supports", verifying:"Verifying local witness",
+                checking:"Checking constraints", "choices-ready":"Choices ready"};
+            const progress = document.createElement("p");
+            progress.dataset.liveKey = "construction-activity";
+            const elapsed = activity.elapsedSeconds + Math.max(0, (Date.now() - Date.parse(live.updated)) / 1000);
+            progress.textContent = `${phases[activity.phase] || activity.phase} · ${activity.goal} · ${elapsed.toFixed(1)}s. ${activity.checked} checks completed; ${activity.rejected} rejected; ${activity.cacheHits} cache hits. ${activity.current}`;
+            if (activity.applicable !== null && activity.applicable !== undefined)
+                progress.textContent += ` ${activity.applicable} applicable productions; enumeration finished.`;
+            section.append(progress);
+        }
+        const term = document.createElement("details");
+        term.dataset.liveKey = "construction-term";
+        term.open = active;
+        const title = document.createElement("summary");
+        title.textContent = `Construction term: ${live.proof.steps.length} chosen productions; ${live.openGoals.length} open goals`;
+        term.append(title);
+        const selected = new Map(live.proof.steps.map(step => [step.goal, step]));
+        const goals = document.createElement("ol");
+        for (const goal of live.proof.goals) {
+            const line = document.createElement("li");
+            const step = selected.get(goal.id);
+            line.textContent = `${goal.id} (${goal.kind}): ${step ? `${step.rule} [${step.choice.slice(0,12)}]`
+                : goal.external ? "awaiting external verification" : "open"}${goal.requires.length ? `; requires ${goal.requires.join(", ")}` : ""}`;
+            goals.append(line);
+        }
+        term.append(goals); section.append(term);
+        const inspection = live.inspection || live.previousInspection?.inspection;
+        if (inspection) {
+            const provenance = document.createElement("p");
+            provenance.dataset.liveKey = "construction-geometry-source";
+            if (!live.inspection) {
+                provenance.textContent = `Last geometry checkpoint · proof ${live.previousInspection.node.slice(0,12)} · ${live.previousInspection.updated}. Previous proof geometry—not the current term.`;
+            } else {
+                provenance.textContent = `Geometry checkpoint during ${active ? "current" : "saved"} proof expansion${live.node ? ` · proof ${live.node.slice(0,12)}` : ""}${live.inspectionUpdated ? ` · ${live.inspectionUpdated}` : ""}.${inspection.goal === "conflict-reduction" ? " Counterfactual axle check—not committed geometry." : ""}`;
+            }
+            section.append(provenance);
             const counters = document.createElement("p");
-            counters.textContent = `${inspection.goal} · ${inspection.rule}. This expansion: ${inspection.checked} placement checks, ${inspection.rejected} rejected, ${inspection.cacheHits} route-cache hits.`;
+            counters.textContent = `${inspection.goal} · ${inspection.rule}. At this checkpoint: ${inspection.checked} placement checks, ${inspection.rejected} rejected, ${inspection.cacheHits} route-cache hits.`;
             section.append(counters);
             const colors = {fixed: "#98a8bc", reserved: "#bd93f9", candidate: "#65c8ff", conflict: "#ff7979"};
             const conflicts = new Set(inspection.conflicts.flatMap(hit => [hit.part, hit.obstacle]));
@@ -293,7 +340,7 @@
             }
             section.append(views);
             const legend = document.createElement("p");
-            legend.textContent = "Gray: fixed/selected stock. Purple dashed: sampled swept bounds. Blue: current candidate. Red: reported conflict. Projected bounding boxes can overlap without a 3D collision.";
+            legend.textContent = "Gray: fixed/selected stock. Purple dashed: sampled swept bounds. Blue: candidate at this checkpoint. Red: reported conflict. Projected bounding boxes can overlap without a 3D collision.";
             section.append(legend);
             for (const hit of inspection.conflicts) {
                 const line = document.createElement("p");
@@ -303,24 +350,11 @@
             }
         } else {
             const note = document.createElement("p");
-            note.textContent = "The solver is expanding this proof; no geometry checkpoint has been emitted for it yet.";
+            note.textContent = active
+                ? "The current term remains visible while the solver works; no geometry checkpoint has been emitted for it yet."
+                : "No geometry checkpoint was saved for this construction proof.";
             section.append(note);
         }
-        const term = document.createElement("details");
-        term.dataset.liveKey = "construction-term";
-        const title = document.createElement("summary");
-        title.textContent = `Construction term: ${live.proof.steps.length} chosen productions; ${live.openGoals.length} open goals`;
-        term.append(title);
-        const selected = new Map(live.proof.steps.map(step => [step.goal, step]));
-        const goals = document.createElement("ol");
-        for (const goal of live.proof.goals) {
-            const line = document.createElement("li");
-            const step = selected.get(goal.id);
-            line.textContent = `${goal.id} (${goal.kind}): ${step ? `${step.rule} [${step.choice.slice(0,12)}]`
-                : goal.external ? "awaiting external verification" : "open"}${goal.requires.length ? `; requires ${goal.requires.join(", ")}` : ""}`;
-            goals.append(line);
-        }
-        term.append(goals); section.append(term);
         const authority = document.createElement("p");
         authority.className = "muted";
         authority.textContent = live.authority;
@@ -407,7 +441,20 @@
             card.append(detail);
         }
         if (item.construction) {
-            if (item.construction.live) constructionLive(card, item.construction, prefix);
+            if (item.construction.live) {
+                const live = item.construction.live;
+                if (live.workerRunning && live.status === "searching" && ["planning", "building"].includes(item.stage)) {
+                    constructionLive(card, item.construction, prefix, item.stage);
+                } else {
+                    const history = document.createElement("details");
+                    history.dataset.liveKey = "construction-history";
+                    const title = document.createElement("summary");
+                    title.textContent = "Construction history (saved snapshot)";
+                    history.append(title);
+                    constructionLive(history, item.construction, prefix, item.stage);
+                    card.append(history);
+                }
+            }
             const evidence = document.createElement("details");
             evidence.dataset.liveKey = `construction-${item.key}`;
             const title = document.createElement("summary");

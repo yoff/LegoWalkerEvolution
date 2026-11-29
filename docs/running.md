@@ -133,9 +133,18 @@ adds an immutable receipt; running `build-walker` alone is not a campaign receip
 
 Newly prepared runtimes show **Current construction term and constraints** on
 building cards. The builder atomically updates `construction-live.json` at most
-twice per second (plus initial/final snapshots), including while support routes
-are being checked. `construction-events.jsonl` retains compact search events;
+twice per second (plus initial/final snapshots), with a heartbeat even during
+expensive enumeration or motion preparation. Enumeration has its own phase,
+elapsed time, completed checks, rejected checks and current stock candidate;
+the applicable-production count is shown only after that enumeration returns.
+The selected production is identified by its index in that proof's enumerated
+domain; this is not a count of alternatives tried or a promise of sequential
+exploration across the fairly scheduled branches.
+`construction-events.jsonl` retains compact search events;
 the latest full snapshot retains the partial proof and geometric checkpoint.
+The current symbolic term stays visible without a new geometry checkpoint.
+Retained geometry from another proof is labeled with its original proof and
+timestamp, never presented as the new term's geometry.
 Counters describe the current physical replay/expansion, not lifetime totals or
 a percentage-complete estimate. A snapshot timestamp reveals stale progress.
 
@@ -144,7 +153,10 @@ current candidate, reserved sampled gait bounds, and reported conflicts.
 Projected boxes may overlap without a 3D collision. These are neither full LEGO
 renders nor evidence of mesh clearance, walking, or external admission.
 The term lists chosen productions, their prerequisites and unresolved goals.
-Interrupted/finished workers retain their snapshots, explicitly labeled stopped.
+Interrupted/finished construction workers retain their snapshots in collapsed
+construction history. Screening and later stages do not label a finished local
+construction as a live builder or claim it is still enumerating; awaiting the
+external oracle is distinct from local search.
 
 Carry-forward tries up to four centering/layer alternatives, not four identical
 retries. Each effective request is fingerprinted with its complete request and
@@ -300,6 +312,15 @@ shaft and facing.
 Each selected layout has its own motion, geometry and support-planning caches.
 The construction batch identifies the exported mechanism, including any rerooting;
 the original motion remains the request's reference and parent provenance.
+With a source mass estimate, root/facing choices and joint hardware placements
+minimize the sum of squared normalized horizontal CoM offset and a normalized
+hardware point-mass inertia proxy about that CoM. Both use the swept-foot
+half-spans; the inertia term also weights each component by its whole-robot mass
+fraction. Counterbalancing widely separated motor/battery masses therefore does
+not make them equivalent to a compact centered layout. This proxy excludes
+intrinsic part inertia, vertical spread and gait-dependent moving-link inertia;
+it is a construction preference, not a stability or dynamics gate. Without a
+mass estimate, the existing geometric/cost ordering is retained.
 
 When a joint pool's unsat core contains only the two motor support obligations,
 the current layout yields to unpenalized pending layouts immediately. The advice
@@ -341,10 +362,10 @@ for states/time to a local build witness, and physical trials separately for
 qualification. No solver result or example spends simulation trials.
 
 When source mass estimation succeeds, joint motor/battery/receiver layouts are
-ranked before support routing by squared horizontal COM offset, normalized by
-the sampled swept-foot half-spans. Battery corrections are recomputed for each
+ranked before support routing by combined horizontal CoM offset and hardware
+point-mass inertia, normalized by the sampled swept-foot half-spans. Battery corrections are recomputed for each
 motor/receiver choice instead of balancing only the inherited configuration.
-Feasible layouts with better estimated balance lead the existing 32-assignment
+Feasible layouts with better combined estimated scores lead the existing 32-assignment
 search; motor alternatives remain reserved for backtracking. The source mass,
 component centers and support bounds are saved in `balance-model.json` and passed
 through CLI `--balance-model FILE`. The model is part of the exact request scope.

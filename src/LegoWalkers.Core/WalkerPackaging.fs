@@ -71,6 +71,16 @@ type WalkerConstructionInspection = {
     CacheHits: int
 }
 
+type WalkerConstructionProgress = {
+    Phase: string
+    Goal: string
+    Rule: string
+    Checked: int
+    Rejected: int
+    CacheHits: int
+    Current: string
+}
+
 type WalkerSupportDomain = {
     Goal: string
     Socket: Vec3
@@ -500,6 +510,7 @@ module WalkerPackaging =
                       (fitCache: Dictionary<string * string * WalkerPlacement,bool> option)
                       (choose: (string -> string -> string list -> WalkerPlacement list list -> int option) option)
                       (inspect: ((unit -> WalkerConstructionInspection) -> unit) option)
+                      (progress: (WalkerConstructionProgress -> unit) option)
                       (planning: WalkerSupportPlanning option) =
         let mutable pending = None
         let mutable activeGoal,activeRule = "hardware","reserve-gait-and-place-hardware"
@@ -582,7 +593,11 @@ module WalkerPackaging =
                             WalkerMotionSpace.fixedConflicts parts hardware
                             @ (reservation |> Option.map (fun space -> WalkerMotionSpace.conflicts space owner parts) |> Option.defaultValue [])
                         let fits owner parts =
-                            let cached context part check =
+                            let cached context (part: WalkerPlacement) check =
+                                progress |> Option.iter (fun report ->
+                                    report {Phase="enumerating";Goal=activeGoal;Rule=activeRule
+                                            Checked=checkedParts;Rejected=rejectedParts;CacheHits=cacheHits
+                                            Current = $"{part.Id} ({part.Part})"})
                                 let key = context,owner,part
                                 match fitCache.TryGetValue key with
                                 | true,accepted -> cacheHits<-cacheHits+1;accepted
@@ -598,6 +613,10 @@ module WalkerPackaging =
                                     && (baseReservation |> Option.exists (fun space -> WalkerMotionSpace.fits space owner [part])))
                                 && (bearingReservations |> List.forall (fun (context,space) ->
                                     cached context part (fun () -> WalkerMotionSpace.fits space owner [part]))))
+                            progress |> Option.iter (fun report ->
+                                report {Phase="enumerating";Goal=activeGoal;Rule=activeRule
+                                        Checked=checkedParts;Rejected=rejectedParts;CacheHits=cacheHits
+                                        Current=parts |> List.map _.Id |> String.concat ", "})
                             inspect |> Option.iter (fun report -> report (fun () ->
                                 let hits =
                                     if accepted then []
@@ -975,16 +994,22 @@ module WalkerPackaging =
                                                    @ List.ofSeq derivation
                                         Clearance=clearance})
 
+    let internal replayProgressObserved progress inspect request cachedMotion routeCache spaceCache fitCache choose =
+        build 1 request (Some cachedMotion) (Some routeCache) (Some spaceCache) (Some fitCache) (Some choose) inspect progress None
+
     let internal replayObserved inspect request cachedMotion routeCache spaceCache fitCache choose =
-        build 1 request (Some cachedMotion) (Some routeCache) (Some spaceCache) (Some fitCache) (Some choose) inspect None
+        replayProgressObserved None inspect request cachedMotion routeCache spaceCache fitCache choose
+
+    let internal replayPlannedProgressObserved planning progress inspect request cachedMotion routeCache spaceCache fitCache choose =
+        build 1 request (Some cachedMotion) (Some routeCache) (Some spaceCache) (Some fitCache) (Some choose) inspect progress (Some planning)
 
     let internal replayPlannedObserved planning inspect request cachedMotion routeCache spaceCache fitCache choose =
-        build 1 request (Some cachedMotion) (Some routeCache) (Some spaceCache) (Some fitCache) (Some choose) inspect (Some planning)
+        replayPlannedProgressObserved planning None inspect request cachedMotion routeCache spaceCache fitCache choose
 
     let internal replay request cachedMotion routeCache spaceCache fitCache choose =
         replayObserved None request cachedMotion routeCache spaceCache fitCache choose
 
-    let private construct orientation request = build orientation request None None None None None None None
+    let private construct orientation request = build orientation request None None None None None None None None
 
     let realize request limit =
         if limit<1 || limit>maximumAttempts then invalidArg "limit" "Packaging realization permits one or two support orientations."

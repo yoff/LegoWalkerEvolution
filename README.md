@@ -58,7 +58,8 @@ without Z3 unless `--constraint-solver` is requested.
 
 ## Start with the kept population
 
-The repository includes eight portable active kept designs: motion programs,
+The repository includes nine portable source designs, including a four-leg
+stock-socket Jansen founder: motion programs,
 realization advice, input hashes and concise provenance. It does **not** include
 the original campaign graph, database, fitness cache, logs or downloaded parts.
 

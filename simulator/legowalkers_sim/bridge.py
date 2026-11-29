@@ -252,7 +252,7 @@ def _validate_motion_metadata(data, by_part_id):
         source = by_part_id.get(foot.get("partInstance"))
         if (source is None or source["body"] != foot["body"] or "contactRadiusMeters" not in foot
                 or source["part"] not in {"3701.dat", "3710.dat", "32063.dat", "32523.dat", "32316.dat",
-                                          "32524.dat", "32525.dat", "60483.dat", "32271.dat"}):
+                                          "32524.dat", "32525.dat", "32526.dat", "60483.dat", "32271.dat"}):
             raise AdapterError("Motion feet must name bounded regions on supported physical foot parts.")
     if data["grammarVersion"] in ("technic-motion-v2", "technic-motion-v3"):
         logical = motion["logicalFeet"]

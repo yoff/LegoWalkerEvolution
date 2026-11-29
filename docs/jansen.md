@@ -1,5 +1,29 @@
 # Jansen-style leg: motion fixture
 
+## Four-leg portable founder
+
+The recommended population includes `jansen-four`: four stock-socket legs on the
+existing geared, remote-control rail platform. Diagonal pairs are half a crank
+cycle apart. All four passive linkages form one editable leg family; the motor,
+gear train and chassis remain shared. Each upper and foot triangle is one molded
+`32526.dat` L beam, not an unbraced compound triangle.
+
+```sh
+dotnet run --project src/LegoWalkers.Cli -- realize-walker \
+  --example jansen --feet 4 --steps 96 --output output/jansen-four
+.venv/bin/python -m legowalkers_sim.seeds \
+  --seed jansen-four --output output/jansen-seed
+```
+
+The leg uses the stock-search dimensions below, not the abstract canonical
+proportions. Its geometric stride is about 126 LDU with 22 LDU of lift. The four-leg
+robot fits the existing 32-body compiler bound. This is an exported **source
+recipe**, not an admitted assembly: crossed-link collisions, rigid chassis
+connections, axial retention and ground clearance still require current
+construction and independent admission. No powered qualification is inherited.
+
+## Canonical one-leg fixture
+
 The `jansen` motion example expresses Theo Jansen's canonical planar linkage
 with the existing generic rigid-body/site/hinge grammar. It introduces no
 Jansen-specific solver, prescribed foot animation or new motor.

@@ -2,6 +2,8 @@ import json
 import sqlite3
 import subprocess
 import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -49,7 +51,27 @@ def test_actual_rerooted_construction_batch_binds_exported_mechanism_identity(tm
     parent = rerooted / rerooted_summary["generated"][0]["directory"]
     original = load_manifest(parent / "manifest.json")
     output = tmp_path / "constructed"
-    summary = generator.build_native(parent, output)
+    live_path = output / "construction-live.json"
+    heartbeats = {}
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        build = executor.submit(generator.build_native, parent, output)
+        while not build.done():
+            if live_path.is_file():
+                live = json.loads(live_path.read_text())
+                if (live["activity"]["phase"] in ("enumerating", "preparing")
+                        and live["inspection"] is None):
+                    heartbeats.setdefault(live["node"], set()).add(live["updated"])
+                previous = live["previousInspection"]
+                if previous is not None:
+                    assert previous["node"] != live["node"]
+                choice = live["chosenProduction"]
+                if choice is not None:
+                    assert 1 <= choice["index"] <= choice["total"]
+                    assert choice["choice"] == live["proof"]["steps"][-1]["choice"]
+                    assert choice["goal"] == live["proof"]["steps"][-1]["goal"]
+            time.sleep(0.1)
+        summary = build.result()
+    assert any(len(stamps) >= 2 for stamps in heartbeats.values()), "No heartbeat during geometry-free expansion."
     assert summary["generated"], summary["gates"]
     entry, = summary["generated"]
     candidate = output / entry["directory"]
@@ -59,6 +81,14 @@ def test_actual_rerooted_construction_batch_binds_exported_mechanism_identity(tm
     queued, _ = native_episode._queue(output)
     assert queued == summary
     assert summary["counts"]["dynamicTrials"] == 0
+    final = json.loads(live_path.read_text())
+    assert final["activity"]["phase"] == "stopped" and final["status"] == "awaiting-oracle"
+    assert final["proof"] == json.loads((candidate / "construction-proof.json").read_text())
+    assert final["chosenProduction"] is not None
+    assert final["inspection"] is not None or final["previousInspection"] is not None
+    saved = live_path.read_bytes()
+    time.sleep(0.7)
+    assert live_path.read_bytes() == saved
 
 
 def test_balance_model_uses_whole_robot_mass_and_support_bounds():

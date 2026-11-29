@@ -1,8 +1,19 @@
 {
   "schemaVersion": 1,
-  "description": "Portable active kept contributions, not a local campaign archive or imported fitness.",
+  "description": "Portable kept contributions and stock-linkage founders, not a local campaign archive or imported fitness.",
   "qualification": "Historical source observations are descriptive only. Rebuilt hardware must earn fresh local qualification.",
   "seeds": [
+    {
+      "id": "jansen-four",
+      "label": "Four-leg stock Jansen",
+      "directory": "jansen-four",
+      "logicalFeet": 4,
+      "notes": "Four stock-socket Jansen legs in diagonal half-cycle pairs, sharing one geared motor and one leg family. Molded L beams realize both triangles. Motion/control source only; current construction, exact collision/connectivity admission and powered qualification remain mandatory.",
+      "sha256": {
+        "program.json": "698439249ac1bddde3f1688a40067cc114192fe20d87aaa879a3ec181d63679e",
+        "realization.json": "8837a2e964e385a278308db40dca39f123c7b2f0991b41b86feefd331fca1698"
+      }
+    },
     {
       "id": "four-long",
       "label": "Four long",

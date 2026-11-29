@@ -20,6 +20,7 @@
     <Compile Include="WalkerLegFamilies.fs" />
     <Compile Include="WalkerRealization.fs" />
     <Compile Include="WalkerSeeds.fs" />
+    <Compile Include="JansenSeeds.fs" />
     <Compile Include="Walker1Seeds.fs" />
     <Compile Include="WalkerStructural.fs" />
     <Compile Include="WalkerLayout.fs" />

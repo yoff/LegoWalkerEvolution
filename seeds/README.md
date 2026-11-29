@@ -1,14 +1,15 @@
 # Recommended starting population
 
-`recommended/population.json` lists eight active kept source designs. Each entry
+`recommended/population.json` lists nine portable source designs. Each entry
 contains only a versioned motion program, a realization genome, SHA-256 input
 hashes and a concise note. There are no local campaign IDs, ancestry databases,
 measurement caches, personal metadata or part meshes.
 
-These are recommended **starting motion ideas**, not eight qualified assemblies:
+These are recommended **starting motion ideas**, not nine qualified assemblies:
 
 | ID | Purpose |
 |---|---|
+| `jansen-four` | Four stock-socket Jansen legs; diagonal pairs are half a cycle apart, with one motor and a shared editable leg family |
 | `l-balanced` | Centered battery, paired brick soles and lower plates; source passed a bounded corrected-simulator walking test |
 | `trudge-balanced` | Centered/lowered battery and paired plate feet; negative electrical polarity is intentional |
 | `outward-l` | Earlier outward-L geometry with retained knee motion |

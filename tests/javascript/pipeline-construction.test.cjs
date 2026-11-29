@@ -13,12 +13,12 @@ class Element {
 }
 const nodes = root => [root, ...root.children.flatMap(nodes)];
 const text = root => nodes(root).map(node => node.textContent).join(" ");
-function render(trace) {
+function render(trace, stage = "building") {
   const context = vm.createContext({document: {createElement: tag => new Element(tag),
     createElementNS: (_, tag) => new Element(tag)}});
   vm.runInContext(cardCode, context);
   return context.pipelineCard({key: "proposal-3", proposal: 3, birth: 1, category: "4-feet",
-    stage: "building", history: "forest.html#proposal-3", visuals: {}, parentPreview: true, construction: trace}, "/versions/v0042/");
+    stage, history: "forest.html#proposal-3", visuals: {}, parentPreview: true, construction: trace}, "/versions/v0042/");
 }
 test("planning trace exposes rejected builder attempts and correctly scoped report links", () => {
   const card = render({tracked: true, operation: "gear-reduction", counts: {
@@ -73,4 +73,68 @@ test("live construction shows actual proof, scoped geometry, conflicts and stopp
   assert.equal(nodes(card).find(node => node.textContent === "Latest proof and constraint snapshot (JSON)").href,
     "/versions/v0042/motion-builds/000001/attempt-001/construction-live.json");
   assert(!nodes(card).some(node => node.tagName === "script"));
+});
+
+function liveSnapshot(overrides = {}) {
+  return {workerRunning:true, status:"searching", node:"b".repeat(64), updated:new Date().toISOString(),
+    detail:"Expanding targets.", authority:"Partial sampled constraints; no physics.",
+    openGoals:[{id:"targets"}], search:{visited:107, maximumStates:512, frontier:63, pruned:0},
+    proof:{goals:[{id:"frame",kind:"scaffold",requires:[],external:false},
+      {id:"targets",kind:"hardware",requires:["frame"],external:false}],
+      steps:[{goal:"frame",rule:"selected-frame",choice:"c".repeat(64)}]},
+    inspection:null,
+    activity:{phase:"enumerating",goal:"targets",rule:"place-hardware",elapsedSeconds:8.2,
+      checked:37,rejected:31,cacheHits:2,current:"Motor on shaft 4, reversed facing",applicable:null},
+    ...overrides};
+}
+
+test("enumeration keeps the current term open and distinguishes retained geometry from the current proof", () => {
+  const live = liveSnapshot({chosenProduction:{goal:"frame",rule:"selected-frame",choice:"c".repeat(64),index:2,total:6},
+    previousInspection:{node:"a".repeat(64),updated:"2026-11-28T15:00:00Z",
+    inspection:{goal:"old-support",rule:"old-route",checked:5,rejected:2,cacheHits:0,conflicts:[],
+      fixed:[],reserved:[],candidate:[{part:"old-candidate",body:"chassis",
+        low:{x:0,y:0,z:0},high:{x:10,y:10,z:10}}]}}});
+  const card = render({live, tracked:true, events:[], counts:null, operation:null});
+  assert.match(text(card), /Live construction worker/);
+  assert.match(text(card), /Enumerating choices · targets · 8\.\ds/);
+  assert.match(text(card), /37 checks completed; 31 rejected; 2 cache hits/);
+  assert.match(text(card), /Motor on shaft 4, reversed facing/);
+  assert.match(text(card), /Exploring frame choice 2 of 6 in its enumerated domain/);
+  assert.match(text(card), /proof aaaaaaaaaaaa.*Previous proof geometry—not the current term/);
+  assert.match(text(card), /selected-frame/);
+  const term = nodes(card).find(node => node.dataset.liveKey === "construction-term");
+  assert.equal(term.open, true);
+  const all = nodes(card);
+  assert(all.indexOf(term) < all.findIndex(node => node.tagName === "svg"));
+  assert(!text(card).includes("applicable productions"));
+  const other = render({live:liveSnapshot(), tracked:true, events:[], counts:null, operation:null});
+  assert.equal(nodes(other).filter(node => node.tagName === "svg").length, 0);
+  assert(!text(other).includes("aaaaaaaaaaaa"));
+});
+
+test("completed enumeration reports an actual production count, not a percentage", () => {
+  const live = liveSnapshot();
+  live.activity.phase = "choices-ready";
+  live.activity.applicable = 6;
+  const card = render({live, tracked:true, events:[], counts:null, operation:null});
+  assert.match(text(card), /Choices ready/);
+  assert.match(text(card), /6 applicable productions; enumeration finished/);
+  assert(!text(card).includes("%"));
+});
+
+test("screening and locally completed construction expose collapsed history, never live expansion", () => {
+  for (const [stage, status] of [["screening","awaiting-oracle"], ["screening","searching"],
+      ["building","awaiting-oracle"]]) {
+    const live = liveSnapshot({status, detail:"Search stopped: " + status});
+    const card = render({live, tracked:true, events:[], counts:null, operation:null}, stage);
+    const history = nodes(card).find(node => node.dataset.liveKey === "construction-history");
+    assert(history);
+    assert(!history.open);
+    assert.match(text(card), /Saved construction term and constraints/);
+    assert.match(text(card), /No geometry checkpoint was saved/);
+    assert(!text(card).includes("Live construction worker"));
+    assert(!text(card).includes("Enumerating choices"));
+    assert(!text(card).includes("solver is expanding"));
+    if (status === "awaiting-oracle") assert.match(text(card), /Local construction finished; external screening/);
+  }
 });

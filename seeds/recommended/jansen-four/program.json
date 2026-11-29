@@ -1,0 +1,1662 @@
+{
+  "program": {
+    "bodies": [
+      {
+        "id": "chassis",
+        "grounded": true,
+        "initial": {
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "bearing-0",
+            "position": {
+              "x": 40,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "bearing-1",
+            "position": {
+              "x": 100,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "bearing-2",
+            "position": {
+              "x": 160,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "bearing-3",
+            "position": {
+              "x": 220,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "bearing-4",
+            "position": {
+              "x": 280,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "bearing-5",
+            "position": {
+              "x": 340,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "bearing-6",
+            "position": {
+              "x": 400,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-0-0-rocker",
+            "position": {
+              "x": 120,
+              "y": 20,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-0-1-rocker",
+            "position": {
+              "x": 120,
+              "y": 20,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-1-0-rocker",
+            "position": {
+              "x": 360,
+              "y": 20,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-1-1-rocker",
+            "position": {
+              "x": 360,
+              "y": 20,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-0-foot-triangle",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 147.7349939951952,
+            "y": 73.20498198558558,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "knee",
+            "position": {
+              "x": -38.915697659860896,
+              "y": -9.250323002268559,
+              "z": 0
+            }
+          },
+          {
+            "id": "pivot",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "toe",
+            "position": {
+              "x": -18.500646004537117,
+              "y": 77.83139531972175,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-0-lower-drive",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 180,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "crank",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "rocker",
+            "position": {
+              "x": -32.2650060048048,
+              "y": 73.20498198558558,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-0-rocker",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 120,
+            "y": 20,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "tip",
+            "position": {
+              "x": 27.734993995195193,
+              "y": 53.204981985585576,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-0-shin",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 81.08430234013913,
+            "y": 10.749676997731404,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "lower",
+            "position": {
+              "x": 27.73499399519517,
+              "y": 53.20498198558561,
+              "z": 0
+            }
+          },
+          {
+            "id": "upper",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-0-upper-drive",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 180,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "crank",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "rocker",
+            "position": {
+              "x": -46.1245154965971,
+              "y": -38.373546489791295,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-0-upper-triangle",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 120,
+            "y": 20,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "drive",
+            "position": {
+              "x": 13.875484503402902,
+              "y": -58.373546489791295,
+              "z": 0
+            }
+          },
+          {
+            "id": "knee",
+            "position": {
+              "x": -38.91569765986087,
+              "y": -9.250323002268596,
+              "z": 0
+            }
+          },
+          {
+            "id": "pivot",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-1-foot-triangle",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 129.27827300226295,
+            "y": 79.27827300217517,
+            "z": 0
+          },
+          "angle": -0.7808276517285768
+        },
+        "sites": [
+          {
+            "id": "knee",
+            "position": {
+              "x": -38.915697659860896,
+              "y": -9.250323002268559,
+              "z": 0
+            }
+          },
+          {
+            "id": "pivot",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "toe",
+            "position": {
+              "x": -18.500646004537117,
+              "y": 77.83139531972175,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-1-lower-drive",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 139.99999999999991,
+            "y": 1.7153939832857675E-12,
+            "z": 0
+          },
+          "angle": -0.280707948154702
+        },
+        "sites": [
+          {
+            "id": "crank",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "rocker",
+            "position": {
+              "x": -32.2650060048048,
+              "y": 73.20498198558558,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-1-rocker",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 119.99999999999991,
+            "y": 19.9999999999995,
+            "z": 0
+          },
+          "angle": 0.3252698517057134
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "tip",
+            "position": {
+              "x": 27.734993995195193,
+              "y": 53.204981985585576,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-1-shin",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 85.84596249588704,
+            "y": 40.82070417083601,
+            "z": 0
+          },
+          "angle": 0.3252698517057036
+        },
+        "sites": [
+          {
+            "id": "lower",
+            "position": {
+              "x": 27.73499399519517,
+              "y": 53.20498198558561,
+              "z": 0
+            }
+          },
+          {
+            "id": "upper",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-1-upper-drive",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 140.00000000000003,
+            "y": 1.198242733138306E-12,
+            "z": 0
+          },
+          "angle": -0.14646756627498864
+        },
+        "sites": [
+          {
+            "id": "crank",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "rocker",
+            "position": {
+              "x": -46.1245154965971,
+              "y": -38.373546489791295,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-0-1-upper-triangle",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 119.99999999999989,
+            "y": 19.999999999999954,
+            "z": 0
+          },
+          "angle": -0.7808276517285521
+        },
+        "sites": [
+          {
+            "id": "drive",
+            "position": {
+              "x": 13.875484503402902,
+              "y": -58.373546489791295,
+              "z": 0
+            }
+          },
+          {
+            "id": "knee",
+            "position": {
+              "x": -38.91569765986087,
+              "y": -9.250323002268596,
+              "z": 0
+            }
+          },
+          {
+            "id": "pivot",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-0-foot-triangle",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 369.27827300226295,
+            "y": 79.27827300217517,
+            "z": 0
+          },
+          "angle": -0.7808276517285768
+        },
+        "sites": [
+          {
+            "id": "knee",
+            "position": {
+              "x": -38.915697659860896,
+              "y": -9.250323002268559,
+              "z": 0
+            }
+          },
+          {
+            "id": "pivot",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "toe",
+            "position": {
+              "x": -18.500646004537117,
+              "y": 77.83139531972175,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-0-lower-drive",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 379.9999999999999,
+            "y": 1.7153939832857675E-12,
+            "z": 0
+          },
+          "angle": -0.280707948154702
+        },
+        "sites": [
+          {
+            "id": "crank",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "rocker",
+            "position": {
+              "x": -32.2650060048048,
+              "y": 73.20498198558558,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-0-rocker",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 359.99999999999994,
+            "y": 19.9999999999995,
+            "z": 0
+          },
+          "angle": 0.3252698517057134
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "tip",
+            "position": {
+              "x": 27.734993995195193,
+              "y": 53.204981985585576,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-0-shin",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 325.845962495887,
+            "y": 40.82070417083601,
+            "z": 0
+          },
+          "angle": 0.3252698517057036
+        },
+        "sites": [
+          {
+            "id": "lower",
+            "position": {
+              "x": 27.73499399519517,
+              "y": 53.20498198558561,
+              "z": 0
+            }
+          },
+          {
+            "id": "upper",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-0-upper-drive",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 380.00000000000006,
+            "y": 1.198242733138306E-12,
+            "z": 0
+          },
+          "angle": -0.14646756627498864
+        },
+        "sites": [
+          {
+            "id": "crank",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "rocker",
+            "position": {
+              "x": -46.1245154965971,
+              "y": -38.373546489791295,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-0-upper-triangle",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 359.9999999999999,
+            "y": 19.999999999999954,
+            "z": 0
+          },
+          "angle": -0.7808276517285521
+        },
+        "sites": [
+          {
+            "id": "drive",
+            "position": {
+              "x": 13.875484503402902,
+              "y": -58.373546489791295,
+              "z": 0
+            }
+          },
+          {
+            "id": "knee",
+            "position": {
+              "x": -38.91569765986087,
+              "y": -9.250323002268596,
+              "z": 0
+            }
+          },
+          {
+            "id": "pivot",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-1-foot-triangle",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 387.73499399519517,
+            "y": 73.20498198558558,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "knee",
+            "position": {
+              "x": -38.915697659860896,
+              "y": -9.250323002268559,
+              "z": 0
+            }
+          },
+          {
+            "id": "pivot",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "toe",
+            "position": {
+              "x": -18.500646004537117,
+              "y": 77.83139531972175,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-1-lower-drive",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 420,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "crank",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "rocker",
+            "position": {
+              "x": -32.2650060048048,
+              "y": 73.20498198558558,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-1-rocker",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 360,
+            "y": 20,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "tip",
+            "position": {
+              "x": 27.734993995195193,
+              "y": 53.204981985585576,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-1-shin",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 321.0843023401391,
+            "y": 10.749676997731404,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "lower",
+            "position": {
+              "x": 27.73499399519517,
+              "y": 53.20498198558561,
+              "z": 0
+            }
+          },
+          {
+            "id": "upper",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-1-upper-drive",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 420,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "crank",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "rocker",
+            "position": {
+              "x": -46.1245154965971,
+              "y": -38.373546489791295,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "jansen-1-1-upper-triangle",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 360,
+            "y": 20,
+            "z": 0
+          },
+          "angle": 0
+        },
+        "sites": [
+          {
+            "id": "drive",
+            "position": {
+              "x": 13.875484503402902,
+              "y": -58.373546489791295,
+              "z": 0
+            }
+          },
+          {
+            "id": "knee",
+            "position": {
+              "x": -38.91569765986087,
+              "y": -9.250323002268596,
+              "z": 0
+            }
+          },
+          {
+            "id": "pivot",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "shaft-0",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 40,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 1.5707963267948966
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "shaft-1",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 100,
+            "y": 0,
+            "z": 0
+          },
+          "angle": -1.4398966328953218
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "shaft-2",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 160,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 1.5707963267948966
+        },
+        "sites": [
+          {
+            "id": "jansen-0-0-root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-0-0-tip",
+            "position": {
+              "x": 1.2246467991473533E-15,
+              "y": -20,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-0-1-root",
+            "position": {
+              "x": 5.817474984643814E-13,
+              "y": 2.1351344469170037E-14,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-0-1-tip",
+            "position": {
+              "x": 1.1602881180686102E-12,
+              "y": 20.00000000000002,
+              "z": 0
+            }
+          },
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "shaft-3",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 220,
+            "y": 0,
+            "z": 0
+          },
+          "angle": -1.4398966328953218
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "shaft-4",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 280,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 1.5707963267948966
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "shaft-5",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 340,
+            "y": 0,
+            "z": 0
+          },
+          "angle": -1.4398966328953218
+        },
+        "sites": [
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "shaft-6",
+        "grounded": false,
+        "initial": {
+          "origin": {
+            "x": 400,
+            "y": 0,
+            "z": 0
+          },
+          "angle": 1.5707963267948966
+        },
+        "sites": [
+          {
+            "id": "jansen-1-0-root",
+            "position": {
+              "x": 5.817474984643814E-13,
+              "y": 2.1351344469170037E-14,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-1-0-tip",
+            "position": {
+              "x": 1.1602881180686102E-12,
+              "y": 20.00000000000002,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-1-1-root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          },
+          {
+            "id": "jansen-1-1-tip",
+            "position": {
+              "x": 1.2246467991473533E-15,
+              "y": -20,
+              "z": 0
+            }
+          },
+          {
+            "id": "root",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            }
+          }
+        ]
+      }
+    ],
+    "hinges": [
+      {
+        "id": "bearing-0",
+        "a": {
+          "body": "chassis",
+          "site": "bearing-0"
+        },
+        "b": {
+          "body": "shaft-0",
+          "site": "root"
+        }
+      },
+      {
+        "id": "bearing-1",
+        "a": {
+          "body": "chassis",
+          "site": "bearing-1"
+        },
+        "b": {
+          "body": "shaft-1",
+          "site": "root"
+        }
+      },
+      {
+        "id": "bearing-2",
+        "a": {
+          "body": "chassis",
+          "site": "bearing-2"
+        },
+        "b": {
+          "body": "shaft-2",
+          "site": "root"
+        }
+      },
+      {
+        "id": "bearing-3",
+        "a": {
+          "body": "chassis",
+          "site": "bearing-3"
+        },
+        "b": {
+          "body": "shaft-3",
+          "site": "root"
+        }
+      },
+      {
+        "id": "bearing-4",
+        "a": {
+          "body": "chassis",
+          "site": "bearing-4"
+        },
+        "b": {
+          "body": "shaft-4",
+          "site": "root"
+        }
+      },
+      {
+        "id": "bearing-5",
+        "a": {
+          "body": "chassis",
+          "site": "bearing-5"
+        },
+        "b": {
+          "body": "shaft-5",
+          "site": "root"
+        }
+      },
+      {
+        "id": "bearing-6",
+        "a": {
+          "body": "chassis",
+          "site": "bearing-6"
+        },
+        "b": {
+          "body": "shaft-6",
+          "site": "root"
+        }
+      },
+      {
+        "id": "jansen-0-0-crank-lower",
+        "a": {
+          "body": "jansen-0-0-lower-drive",
+          "site": "crank"
+        },
+        "b": {
+          "body": "shaft-2",
+          "site": "jansen-0-0-tip"
+        }
+      },
+      {
+        "id": "jansen-0-0-crank-upper",
+        "a": {
+          "body": "jansen-0-0-upper-drive",
+          "site": "crank"
+        },
+        "b": {
+          "body": "shaft-2",
+          "site": "jansen-0-0-tip"
+        }
+      },
+      {
+        "id": "jansen-0-0-lower-drive",
+        "a": {
+          "body": "jansen-0-0-foot-triangle",
+          "site": "pivot"
+        },
+        "b": {
+          "body": "jansen-0-0-lower-drive",
+          "site": "rocker"
+        }
+      },
+      {
+        "id": "jansen-0-0-lower-knee",
+        "a": {
+          "body": "jansen-0-0-foot-triangle",
+          "site": "knee"
+        },
+        "b": {
+          "body": "jansen-0-0-shin",
+          "site": "lower"
+        }
+      },
+      {
+        "id": "jansen-0-0-lower-rocker",
+        "a": {
+          "body": "jansen-0-0-foot-triangle",
+          "site": "pivot"
+        },
+        "b": {
+          "body": "jansen-0-0-rocker",
+          "site": "tip"
+        }
+      },
+      {
+        "id": "jansen-0-0-rocker-bearing",
+        "a": {
+          "body": "chassis",
+          "site": "jansen-0-0-rocker"
+        },
+        "b": {
+          "body": "jansen-0-0-rocker",
+          "site": "root"
+        }
+      },
+      {
+        "id": "jansen-0-0-upper-bearing",
+        "a": {
+          "body": "chassis",
+          "site": "jansen-0-0-rocker"
+        },
+        "b": {
+          "body": "jansen-0-0-upper-triangle",
+          "site": "pivot"
+        }
+      },
+      {
+        "id": "jansen-0-0-upper-drive",
+        "a": {
+          "body": "jansen-0-0-upper-drive",
+          "site": "rocker"
+        },
+        "b": {
+          "body": "jansen-0-0-upper-triangle",
+          "site": "drive"
+        }
+      },
+      {
+        "id": "jansen-0-0-upper-knee",
+        "a": {
+          "body": "jansen-0-0-shin",
+          "site": "upper"
+        },
+        "b": {
+          "body": "jansen-0-0-upper-triangle",
+          "site": "knee"
+        }
+      },
+      {
+        "id": "jansen-0-1-crank-lower",
+        "a": {
+          "body": "jansen-0-1-lower-drive",
+          "site": "crank"
+        },
+        "b": {
+          "body": "shaft-2",
+          "site": "jansen-0-1-tip"
+        }
+      },
+      {
+        "id": "jansen-0-1-crank-upper",
+        "a": {
+          "body": "jansen-0-1-upper-drive",
+          "site": "crank"
+        },
+        "b": {
+          "body": "shaft-2",
+          "site": "jansen-0-1-tip"
+        }
+      },
+      {
+        "id": "jansen-0-1-lower-drive",
+        "a": {
+          "body": "jansen-0-1-foot-triangle",
+          "site": "pivot"
+        },
+        "b": {
+          "body": "jansen-0-1-lower-drive",
+          "site": "rocker"
+        }
+      },
+      {
+        "id": "jansen-0-1-lower-knee",
+        "a": {
+          "body": "jansen-0-1-foot-triangle",
+          "site": "knee"
+        },
+        "b": {
+          "body": "jansen-0-1-shin",
+          "site": "lower"
+        }
+      },
+      {
+        "id": "jansen-0-1-lower-rocker",
+        "a": {
+          "body": "jansen-0-1-foot-triangle",
+          "site": "pivot"
+        },
+        "b": {
+          "body": "jansen-0-1-rocker",
+          "site": "tip"
+        }
+      },
+      {
+        "id": "jansen-0-1-rocker-bearing",
+        "a": {
+          "body": "chassis",
+          "site": "jansen-0-1-rocker"
+        },
+        "b": {
+          "body": "jansen-0-1-rocker",
+          "site": "root"
+        }
+      },
+      {
+        "id": "jansen-0-1-upper-bearing",
+        "a": {
+          "body": "chassis",
+          "site": "jansen-0-1-rocker"
+        },
+        "b": {
+          "body": "jansen-0-1-upper-triangle",
+          "site": "pivot"
+        }
+      },
+      {
+        "id": "jansen-0-1-upper-drive",
+        "a": {
+          "body": "jansen-0-1-upper-drive",
+          "site": "rocker"
+        },
+        "b": {
+          "body": "jansen-0-1-upper-triangle",
+          "site": "drive"
+        }
+      },
+      {
+        "id": "jansen-0-1-upper-knee",
+        "a": {
+          "body": "jansen-0-1-shin",
+          "site": "upper"
+        },
+        "b": {
+          "body": "jansen-0-1-upper-triangle",
+          "site": "knee"
+        }
+      },
+      {
+        "id": "jansen-1-0-crank-lower",
+        "a": {
+          "body": "jansen-1-0-lower-drive",
+          "site": "crank"
+        },
+        "b": {
+          "body": "shaft-6",
+          "site": "jansen-1-0-tip"
+        }
+      },
+      {
+        "id": "jansen-1-0-crank-upper",
+        "a": {
+          "body": "jansen-1-0-upper-drive",
+          "site": "crank"
+        },
+        "b": {
+          "body": "shaft-6",
+          "site": "jansen-1-0-tip"
+        }
+      },
+      {
+        "id": "jansen-1-0-lower-drive",
+        "a": {
+          "body": "jansen-1-0-foot-triangle",
+          "site": "pivot"
+        },
+        "b": {
+          "body": "jansen-1-0-lower-drive",
+          "site": "rocker"
+        }
+      },
+      {
+        "id": "jansen-1-0-lower-knee",
+        "a": {
+          "body": "jansen-1-0-foot-triangle",
+          "site": "knee"
+        },
+        "b": {
+          "body": "jansen-1-0-shin",
+          "site": "lower"
+        }
+      },
+      {
+        "id": "jansen-1-0-lower-rocker",
+        "a": {
+          "body": "jansen-1-0-foot-triangle",
+          "site": "pivot"
+        },
+        "b": {
+          "body": "jansen-1-0-rocker",
+          "site": "tip"
+        }
+      },
+      {
+        "id": "jansen-1-0-rocker-bearing",
+        "a": {
+          "body": "chassis",
+          "site": "jansen-1-0-rocker"
+        },
+        "b": {
+          "body": "jansen-1-0-rocker",
+          "site": "root"
+        }
+      },
+      {
+        "id": "jansen-1-0-upper-bearing",
+        "a": {
+          "body": "chassis",
+          "site": "jansen-1-0-rocker"
+        },
+        "b": {
+          "body": "jansen-1-0-upper-triangle",
+          "site": "pivot"
+        }
+      },
+      {
+        "id": "jansen-1-0-upper-drive",
+        "a": {
+          "body": "jansen-1-0-upper-drive",
+          "site": "rocker"
+        },
+        "b": {
+          "body": "jansen-1-0-upper-triangle",
+          "site": "drive"
+        }
+      },
+      {
+        "id": "jansen-1-0-upper-knee",
+        "a": {
+          "body": "jansen-1-0-shin",
+          "site": "upper"
+        },
+        "b": {
+          "body": "jansen-1-0-upper-triangle",
+          "site": "knee"
+        }
+      },
+      {
+        "id": "jansen-1-1-crank-lower",
+        "a": {
+          "body": "jansen-1-1-lower-drive",
+          "site": "crank"
+        },
+        "b": {
+          "body": "shaft-6",
+          "site": "jansen-1-1-tip"
+        }
+      },
+      {
+        "id": "jansen-1-1-crank-upper",
+        "a": {
+          "body": "jansen-1-1-upper-drive",
+          "site": "crank"
+        },
+        "b": {
+          "body": "shaft-6",
+          "site": "jansen-1-1-tip"
+        }
+      },
+      {
+        "id": "jansen-1-1-lower-drive",
+        "a": {
+          "body": "jansen-1-1-foot-triangle",
+          "site": "pivot"
+        },
+        "b": {
+          "body": "jansen-1-1-lower-drive",
+          "site": "rocker"
+        }
+      },
+      {
+        "id": "jansen-1-1-lower-knee",
+        "a": {
+          "body": "jansen-1-1-foot-triangle",
+          "site": "knee"
+        },
+        "b": {
+          "body": "jansen-1-1-shin",
+          "site": "lower"
+        }
+      },
+      {
+        "id": "jansen-1-1-lower-rocker",
+        "a": {
+          "body": "jansen-1-1-foot-triangle",
+          "site": "pivot"
+        },
+        "b": {
+          "body": "jansen-1-1-rocker",
+          "site": "tip"
+        }
+      },
+      {
+        "id": "jansen-1-1-rocker-bearing",
+        "a": {
+          "body": "chassis",
+          "site": "jansen-1-1-rocker"
+        },
+        "b": {
+          "body": "jansen-1-1-rocker",
+          "site": "root"
+        }
+      },
+      {
+        "id": "jansen-1-1-upper-bearing",
+        "a": {
+          "body": "chassis",
+          "site": "jansen-1-1-rocker"
+        },
+        "b": {
+          "body": "jansen-1-1-upper-triangle",
+          "site": "pivot"
+        }
+      },
+      {
+        "id": "jansen-1-1-upper-drive",
+        "a": {
+          "body": "jansen-1-1-upper-drive",
+          "site": "rocker"
+        },
+        "b": {
+          "body": "jansen-1-1-upper-triangle",
+          "site": "drive"
+        }
+      },
+      {
+        "id": "jansen-1-1-upper-knee",
+        "a": {
+          "body": "jansen-1-1-shin",
+          "site": "upper"
+        },
+        "b": {
+          "body": "jansen-1-1-upper-triangle",
+          "site": "knee"
+        }
+      }
+    ],
+    "motor": {
+      "body": "shaft-0",
+      "phase": 1.5707963267948966
+    },
+    "transmissions": [
+      {
+        "input": "shaft-0",
+        "output": "shaft-1",
+        "ratio": -1,
+        "phase": 0.1308996938995747
+      },
+      {
+        "input": "shaft-1",
+        "output": "shaft-2",
+        "ratio": -1,
+        "phase": 0.1308996938995747
+      },
+      {
+        "input": "shaft-2",
+        "output": "shaft-3",
+        "ratio": -1,
+        "phase": 0.1308996938995747
+      },
+      {
+        "input": "shaft-3",
+        "output": "shaft-4",
+        "ratio": -1,
+        "phase": 0.1308996938995747
+      },
+      {
+        "input": "shaft-4",
+        "output": "shaft-5",
+        "ratio": -1,
+        "phase": 0.1308996938995747
+      },
+      {
+        "input": "shaft-5",
+        "output": "shaft-6",
+        "ratio": -1,
+        "phase": 0.1308996938995747
+      }
+    ],
+    "feet": [
+      {
+        "id": "jansen-0-0",
+        "port": {
+          "body": "jansen-0-0-foot-triangle",
+          "site": "toe"
+        },
+        "radius": 4
+      },
+      {
+        "id": "jansen-0-1",
+        "port": {
+          "body": "jansen-0-1-foot-triangle",
+          "site": "toe"
+        },
+        "radius": 4
+      },
+      {
+        "id": "jansen-1-0",
+        "port": {
+          "body": "jansen-1-0-foot-triangle",
+          "site": "toe"
+        },
+        "radius": 4
+      },
+      {
+        "id": "jansen-1-1",
+        "port": {
+          "body": "jansen-1-1-foot-triangle",
+          "site": "toe"
+        },
+        "radius": 4
+      }
+    ]
+  },
+  "schemaVersion": 1
+}

@@ -13,6 +13,37 @@ let private native feet =
     s, r
 
 [<Fact>]
+let ``four stock Jansen legs close both directions with diagonal phase pairs and export one driven robot`` () =
+    let program,genome = JansenSeeds.sharedWalker 4
+    let screened = Realization.screen program 72 |> Result.defaultWith (Realization.json >> failwith)
+    let realized = WalkerRealization.compile screened genome |> Result.defaultWith (Realization.json >> failwith)
+    Assert.Single(realized.Assembly.Drives) |> ignore
+    Assert.Equal(4,realized.LogicalFeet.Values |> Seq.distinct |> Seq.length)
+    Assert.Equal(4,genome.LegFamilies.Value.Head.Instances.Length)
+    Assert.Equal(6,genome.LegFamilies.Value.Head.Instances.Head.Bodies.Length)
+    Assert.NotEqual<string>("reject",(Realization.screenAssemblyGeometry screened realized.Assembly).Outcome)
+    for direction in [-1.0;1.0] do
+        let frames = Motion.sample screened.Graph [for n in 0..144 -> direction*float n*2.0*Math.PI/72.0]
+                     |> Result.defaultWith failwith
+        for body in program.Bodies do
+            let before,after = frames.Head.Poses[body.Id],(List.last frames).Poses[body.Id]
+            Assert.True(Vec3.distance before.Origin after.Origin<1e-5)
+            let angle = after.Angle-before.Angle
+            Assert.True(abs(atan2 (sin angle) (cos angle))<1e-6)
+        let feet = frames |> List.map (Motion.footPositions screened.Graph)
+        for id in program.Feet |> List.map _.Id do
+            let points = feet |> List.map (fun frame -> frame[id])
+            let stride = (points |> List.maxBy _.X).X-(points |> List.minBy _.X).X
+            let lift = (points |> List.maxBy _.Y).Y-(points |> List.minBy _.Y).Y
+            Assert.InRange(stride,120.0,130.0)
+            Assert.InRange(lift,20.0,25.0)
+        for n in 0..71 do
+            Assert.True(Vec3.distance (Vec3.add (feet[n]["jansen-0-0"]) (Vec3.create 240 0 0))
+                                     (feet[n]["jansen-1-1"])<1e-5)
+            Assert.True(Vec3.distance (feet[n]["jansen-0-0"]) (feet[(n+36)%72]["jansen-0-1"])<1e-5)
+    Assert.Throws<ArgumentException>(fun () -> JansenSeeds.walker 2 |> ignore) |> ignore
+
+[<Fact>]
 let ``manual edit catalog is stable and exposes motion and unchanged-motion realization edits`` () =
     let s,r = native 2
     let edits = WalkerEvolution.editsWithPolicy WalkerBuilder.defaultPolicy s r.Genome

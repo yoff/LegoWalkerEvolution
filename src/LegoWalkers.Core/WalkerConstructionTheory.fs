@@ -4,7 +4,7 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v35"
+    let version = "walker-construction-theory-v36"
     let familyStatesPerSlice = 16
     let familyKinds =
         ["motor-shaft-and-facing";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"
@@ -330,7 +330,50 @@ module WalkerConstructionTheory =
             route.Drive.Gears |> List.sumBy (fun (_,gear) -> WalkerClearance.initialOverlapRisk motor gear),
             abs((route.Drive.Gears |> List.find (fun (body,_) -> body=route.Drive.Root) |> snd).Position.Z-root.Position.Z))
 
-    let motorLayoutOptions (request: WalkerPackagingRequest) =
+    let private placedMasses (request: WalkerPackagingRequest) (targets: WalkerComponentTarget list) =
+        request.Balance |> Option.map (fun model ->
+            model.Components |> List.map (fun mass ->
+                let original = request.Source.Bodies |> List.collect _.Parts |> List.find (fun p -> p.Id=mass.Part)
+                let selected = targets |> List.find (fun t -> t.Placement.Id=mass.Part) |> _.Placement
+                let offset = Vec3.subtract mass.CenterLdu original.Position
+                let local = Vec3.create (Vec3.dot offset original.Rotation.X)
+                                       (Vec3.dot offset original.Rotation.Y) (Vec3.dot offset original.Rotation.Z)
+                {mass with CenterLdu=Vec3.add selected.Position (Rotation.apply selected.Rotation local)}))
+
+    let estimatedCenter (request: WalkerPackagingRequest) (targets: WalkerComponentTarget list) =
+        request.Balance |> Option.map (fun model ->
+            List.zip model.Components (placedMasses request targets |> Option.get)
+            |> List.fold (fun center (before,after) ->
+                Vec3.add center (Vec3.scale (before.MassKg/model.TotalMassKg)
+                    (Vec3.subtract after.CenterLdu before.CenterLdu))) model.CenterOfMassLdu)
+
+    let balanceScore request targets =
+        match request.Balance,estimatedCenter request targets with
+        | Some model,Some center ->
+            let x = (center.X-model.SupportCenterLdu.X)/model.SupportHalfSpanLdu.X
+            let z = (center.Z-model.SupportCenterLdu.Z)/model.SupportHalfSpanLdu.Z
+            x*x+z*z
+        | _ -> 0.0
+
+    let inertiaScore request targets =
+        match request.Balance,estimatedCenter request targets,placedMasses request targets with
+        | Some model,Some center,Some masses ->
+            // Normalized horizontal point-mass inertia, not a complete mesh inertia tensor.
+            masses |> List.sumBy (fun mass ->
+                let x = (mass.CenterLdu.X-center.X)/model.SupportHalfSpanLdu.X
+                let z = (mass.CenterLdu.Z-center.Z)/model.SupportHalfSpanLdu.Z
+                mass.MassKg/model.TotalMassKg*(x*x+z*z))
+        | _ -> 0.0
+
+    let layoutScore request targets = balanceScore request targets + inertiaScore request targets
+
+    let motorLayoutOptionsProgressObserved progress (request: WalkerPackagingRequest) =
+        let mutable examined,rejected = 0,0
+        let report current =
+            progress |> Option.iter (fun emit ->
+                emit {Phase="enumerating";Goal="motor-layout";Rule="same-signed-rate-motor-shaft-and-facing"
+                      Checked=examined;Rejected=rejected;CacheHits=0;Current=current})
+        report "Preparing motor shaft and facing choices."
         let motor = request.Targets |> List.find (fun target -> target.Placement.Id=request.Source.MotorPart)
         let fixedLayout = motor.ToleranceLdu=Vec3.zero || request.Drive.MotorClockScale<>1.0
         if fixedLayout then [request] else
@@ -347,14 +390,17 @@ module WalkerConstructionTheory =
         let _,removed = WalkerPackaging.scaffold request
         let layouts =
             request.Drive.Gears |> List.map fst |> List.distinct |> List.collect (fun body ->
+                report $"Checking shaft {body}."
                 let stock = request.Source.Bodies |> List.find (fun choice -> choice.Body=body) |> _.Parts
                 let free = stock |> List.forall (fun part ->
                     (Catalog.gearTeeth part.Part).IsSome || List.contains part.Part ["3713.dat";"4265c.dat"])
                 let bearing = request.Program.Hinges |> List.exists (fun hinge ->
                     Set.ofList [hinge.A.Body;hinge.B.Body]=Set.ofList [ground;body])
+                examined <- examined+1
                 match rate Set.empty body,WalkerLayout.reroot request.Program body with
                 | Some speed,Some transmissions when abs(speed-1.0)<1e-9 && free && bearing ->
                     [for face in [-1.0;1.0] do
+                        report $"Shaft {body}, facing {face:G}."
                         let pose = initial.Poses[body]
                         let rotation = {X=Vec3.create face 0 0;Y=Vec3.create 0 1 0;Z=Vec3.create 0 0 face}
                         let position = {pose.Origin with Z=if face>0.0 then 150.0 else -30.0}
@@ -385,48 +431,38 @@ module WalkerConstructionTheory =
                         yield {request with Program=program;Source=source;Balance=balance;Targets=targets
                                             Drive={request.Drive with Root=body}
                                             ObsoletePartIds=Set.union removed (Set.ofList request.ObsoletePartIds) |> Set.toList}]
-                | _ -> [])
+                | _ -> rejected<-rejected+1;[])
+        report "Ranking motor shaft and facing choices."
         let ranked = layouts |> List.sortBy (fun layout ->
             let placed = layout.Targets |> List.find (fun target -> target.Placement.Id=motor.Placement.Id) |> _.Placement
-            abs(placed.Position.X-centerX),placed.Rotation.Z.Z)
+            layoutScore layout layout.Targets,abs(placed.Position.X-centerX),placed.Rotation.Z.Z)
         ranked @ [request] |> List.distinct
+
+    let motorLayoutOptions request = motorLayoutOptionsProgressObserved None request
 
     let start request oracleScope maximumStates maximumFrontier =
         WalkerPackaging.validate request |> Result.defaultWith (Realization.json >> invalidArg "request")
         ConstructionSearch.create (scope request oracleScope) (goals request) maximumStates maximumFrontier
         |> ConstructionSearch.withFamilyScheduling familyKinds familyStatesPerSlice
 
-    let estimatedCenter (request: WalkerPackagingRequest) (targets: WalkerComponentTarget list) =
-        request.Balance |> Option.map (fun model ->
-            model.Components |> List.fold (fun center mass ->
-                let original = request.Source.Bodies |> List.collect _.Parts |> List.find (fun p -> p.Id=mass.Part)
-                let selected = targets |> List.find (fun t -> t.Placement.Id=mass.Part) |> _.Placement
-                let offset = Vec3.subtract mass.CenterLdu original.Position
-                let local = Vec3.create (Vec3.dot offset original.Rotation.X)
-                                       (Vec3.dot offset original.Rotation.Y) (Vec3.dot offset original.Rotation.Z)
-                let moved = Vec3.add selected.Position (Rotation.apply selected.Rotation local)
-                Vec3.add center (Vec3.scale (mass.MassKg/model.TotalMassKg) (Vec3.subtract moved mass.CenterLdu)))
-                model.CenterOfMassLdu)
-
-    let balanceScore request targets =
-        match request.Balance,estimatedCenter request targets with
-        | Some model,Some center ->
-            let x = (center.X-model.SupportCenterLdu.X)/model.SupportHalfSpanLdu.X
-            let z = (center.Z-model.SupportCenterLdu.Z)/model.SupportHalfSpanLdu.Z
-            x*x+z*z
-        | _ -> 0.0
-
-    let motionTargetOptionsObserved inspect (request: WalkerPackagingRequest) (screened: ScreenedMotion) =
+    let motionTargetOptionsProgressObserved progress inspect (request: WalkerPackagingRequest) (screened: ScreenedMotion) =
         let walking = {request with Drive={request.Drive with Gears=[]}}
         WalkerPackaging.motionSpace walking screened |> Result.map (fun space ->
             let ground = screened.Program.Bodies |> List.find _.Grounded |> _.Id
             let frame,_ = WalkerPackaging.scaffold request
             let mutable examined,rejected = 0,0
+            let report current =
+                progress |> Option.iter (fun emit ->
+                    emit {Phase="enumerating";Goal="targets";Rule="component-placement-outside-reserved-gait"
+                          Checked=examined;Rejected=rejected;CacheHits=0;Current=current})
             let fits (target: WalkerComponentTarget) =
+                let current = $"{target.Placement.Id} at {target.Placement.Position}"
+                report current
                 let parts = [target.Placement]
                 let accepted = WalkerMotionSpace.fitsFixed parts frame && WalkerMotionSpace.fits space ground parts
                 examined <- examined+1
                 if not accepted then rejected <- rejected+1
+                report current
                 inspect |> Option.iter (fun report -> report (fun () ->
                     let hits =
                         if accepted then []
@@ -454,6 +490,7 @@ module WalkerConstructionTheory =
                 |> List.filter fits
                 |> List.truncate (if target.Placement.Id=request.Source.MotorPart then 9 else 12)
                 |> List.indexed)
+            report "Combining compatible hardware placements."
             let combinations = choices |> List.fold (fun combinations variants ->
                 [for cost,chosen in combinations do
                     for index,target in variants do yield cost+index,chosen @ [target]]) [0,[]]
@@ -479,7 +516,8 @@ module WalkerConstructionTheory =
                                 yield {selected with Placement={selected.Placement with Position=position}}]
                         |> List.distinct |> List.filter fits |> List.map (fun candidate ->
                             cost,targets |> List.map (fun target -> if target.Placement.Id=battery.Part then candidate else target)))
-            let rank (cost,targets) = balanceScore request targets,cost,Realization.json targets
+            let rank (cost,targets) = layoutScore request targets,cost,Realization.json targets
+            report "Checking and ranking complete hardware assignments."
             let ranked =
                 combinations @ corrected |> List.distinctBy (snd >> Realization.json) |> List.filter (fun (_,targets) ->
                     targets |> List.forall (fun target ->
@@ -492,11 +530,23 @@ module WalkerConstructionTheory =
                                |> List.truncate (32-reserved.Length)
             reserved @ others |> List.sortBy rank |> List.map snd)
 
+    let motionTargetOptionsObserved inspect request screened =
+        motionTargetOptionsProgressObserved None inspect request screened
+
     let motionTargetOptions request screened = motionTargetOptionsObserved None request screened
 
-    let private expansionForLayout (planner: ConstructionJointPlanner option) inspect expectedScope rootGoals (request: WalkerPackagingRequest) =
+    let private expansionForLayout (planner: ConstructionJointPlanner option) progress inspect expectedScope rootGoals (request: WalkerPackagingRequest) =
         let mutable counterfactual = false
         let mutable counterfactualToken = System.Threading.CancellationToken.None
+        let progress = progress |> Option.map (fun report -> fun entry ->
+            if counterfactual then
+                counterfactualToken.ThrowIfCancellationRequested()
+                report {entry with Phase="checking";Goal="conflict-reduction";Rule="finite-axle-counterfactual"}
+            else report entry)
+        let preparing current =
+            progress |> Option.iter (fun report ->
+                report {Phase="preparing";Goal="frame";Rule="sample-layout-motion"
+                        Checked=0;Rejected=0;CacheHits=0;Current=current})
         let inspect = Some(
             fun produce ->
                 let reducing = counterfactual
@@ -506,8 +556,11 @@ module WalkerConstructionTheory =
                         let entry: WalkerConstructionInspection = produce ()
                         if reducing then {entry with Goal="conflict-reduction";Rule="finite-axle-counterfactual"}
                         else entry)))
+        preparing "Sampling reference motion."
         let reference = Realization.screen request.Reference 72 |> Result.defaultWith (Realization.json >> invalidArg "reference")
+        preparing "Screening selected motor layout."
         let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> invalidArg "program")
+        preparing "Sampling driven motion."
         let frames = Motion.sample screened.Graph (reference.Frames |> List.map (fun f -> f.InputAngle*request.Drive.MotorClockScale))
         let cachedMotion = reference,screened,frames
         let routeCache = Dictionary<string,(WalkerPlacement list * WalkerPlacement list) list>()
@@ -532,7 +585,7 @@ module WalkerConstructionTheory =
             @ (source.Connections |> List.filter (fun c -> not(c.Hinges |> List.exists bearingIds.Contains)) |> List.map _.Placement)
             |> List.filter (fun p -> not(remove.Contains p.Id))
         let frames =
-            lazy (WalkerScaffold.optionsObserved inspect request screened |> Result.map (List.mapi (fun index source ->
+            lazy (WalkerScaffold.optionsProgressObserved progress inspect request screened |> Result.map (List.mapi (fun index source ->
                 let frame,removed = WalkerPackaging.scaffold {request with Source=source}
                 let parts = frame @ (source.Mounts |> List.filter (fun p -> not(removed.Contains p.Id)))
                 {Key=identity source;Parts=parts;Bodies=[ground];Cost=float index;Value=source;Introduces=[];Bonds=[]})))
@@ -588,7 +641,7 @@ module WalkerConstructionTheory =
                             match targetCache.TryGetValue targetKey with
                             | true,options -> options
                             | _ ->
-                                let options = motionTargetOptionsObserved inspect
+                                let options = motionTargetOptionsProgressObserved progress inspect
                                                   {request with Source=source;Balance=WalkerScaffold.balanceForSource request source} screened
                                 targetCache.Add(targetKey,options)
                                 options
@@ -736,9 +789,9 @@ module WalkerConstructionTheory =
                             | _ ->
                                 let outcome =
                                     match planning with
-                                    | None -> WalkerPackaging.replayObserved inspect {route with Source=source} cachedMotion routeCache spaceCache fitCache choose
+                                    | None -> WalkerPackaging.replayProgressObserved progress inspect {route with Source=source} cachedMotion routeCache spaceCache fitCache choose
                                     | Some planning ->
-                                        WalkerPackaging.replayPlannedObserved planning inspect {route with Source=source} cachedMotion routeCache spaceCache fitCache choose
+                                        WalkerPackaging.replayPlannedProgressObserved planning progress inspect {route with Source=source} cachedMotion routeCache spaceCache fitCache choose
                                 if unresolved.IsNone then buildCache.Add(physicalKey,outcome)
                                 outcome
                         match unresolved,outcome with
@@ -870,11 +923,11 @@ module WalkerConstructionTheory =
                     BlockedBy({gate with Diagnostics=gate.Diagnostics @ [$"covered-conflict-checks={checks}"]},covered)
             | _ -> outcome
 
-    let expansionPlannedObserved planner inspect request oracleScope =
+    let expansionProgressObserved progress planner inspect request oracleScope =
         let expectedScope = scope request oracleScope
         let rootGoals = goals request
         let layoutGoal = rootGoals |> List.find (fun goal -> goal.Id="motor-layout")
-        let alternatives = lazy (motorLayoutOptions request |> List.mapi (fun index layout ->
+        let alternatives = lazy (motorLayoutOptionsProgressObserved progress request |> List.mapi (fun index layout ->
             {Key=identity layout;Parts=[];Bodies=[];Cost=float index
              Value=layout;Introduces=[];Bonds=[]}))
         let expansions = Dictionary<string,ConstructionProof -> ConstructionNogood list -> ConstructionExpansion<WalkerPackagingConstruction>>()
@@ -888,10 +941,13 @@ module WalkerConstructionTheory =
                     match expansions.TryGetValue key with
                     | true,expand -> expand
                     | _ ->
-                        let expand = expansionForLayout planner inspect expectedScope rootGoals layout
+                        let expand = expansionForLayout planner progress inspect expectedScope rootGoals layout
                         expansions.Add(key,expand)
                         expand
                 expand proof nogoods
+
+    let expansionPlannedObserved planner inspect request oracleScope =
+        expansionProgressObserved None planner inspect request oracleScope
 
     let expansionObserved inspect request oracleScope = expansionPlannedObserved None inspect request oracleScope
     let expansion request oracleScope = expansionObserved None request oracleScope

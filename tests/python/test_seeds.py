@@ -29,7 +29,7 @@ def portable(tmp_path):
 def test_recommended_population_is_portable_and_has_no_imported_fitness():
     root = ROOT / "seeds/recommended"
     population = json.loads((root / "population.json").read_text())
-    assert len(population["seeds"]) == 8
+    assert len(population["seeds"]) == 9
     for entry in population["seeds"]:
         assert set(entry) == {"id", "label", "directory", "logicalFeet", "notes", "sha256"}
         for name, digest in entry["sha256"].items():
@@ -40,6 +40,24 @@ def test_recommended_population_is_portable_and_has_no_imported_fitness():
         assert entry["logicalFeet"] == len(genome["feet"])
     trudge = json.loads((root / "trudge-balanced/realization.json").read_text())
     assert trudge["speed"] < 0
+
+
+@pytest.mark.integration
+def test_jansen_seed_materializes_and_enters_the_native_queue_without_trials(tmp_path):
+    from legowalkers_sim.evolution import Generator
+    from legowalkers_sim.native_episode import seed_batches
+
+    generator = Generator(ROOT / ".tools/dotnet/dotnet",
+                          ROOT / "src/LegoWalkers.Cli/bin/Debug/net10.0/LegoWalkers.Cli.dll")
+    if not all(Path(path).is_file() for path in generator.command):
+        pytest.skip("Build the F# CLI for portable Jansen materialization.")
+    output = tmp_path / "jansen"
+    assert seeds.materialize(ROOT / "seeds/recommended", output, generator, ["jansen-four"]) == ["jansen-four"]
+    batch,summary,_ = seed_batches(output)[0]
+    assert summary["footCount"] == 4 and summary["counts"]["dynamicTrials"] == 0
+    candidate, = summary["generated"]
+    genome = json.loads((batch / candidate["directory"] / "realization.json").read_text())
+    assert len(genome["legFamilies"][0]["instances"]) == 4
 
 
 @pytest.mark.parametrize("problem", ["tamper", "selection", "existing"])

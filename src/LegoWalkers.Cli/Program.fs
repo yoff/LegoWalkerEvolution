@@ -20,7 +20,7 @@ let usage = """LegoWalkers: constrained Technic mechanism compiler
   motif-gallery --output DIR
   realize --output DIR [--example four-bar|walker1 | --program JSON]
           [--genome JSON | --limit 1..32] [--steps 36..3600]
-  realize-walker --output DIR [--example four-bar|walker1] [--feet 2..6 | --program JSON --genome JSON] [--leg-policy shared|independent] [--steps 36..3600]
+  realize-walker --output DIR [--example four-bar|walker1|jansen] [--feet 2..6 | --program JSON --genome JSON] [--leg-policy shared|independent] [--steps 36..3600]
   walker-edits --parent DIR [--steps 36..3600]
   share-walker-legs --parent DIR --output DIR --feet FOOT[,FOOT...] [--family NAME] [--steps 36..3600]
   migrate-walker-legs --parent DIR --output DIR [--steps 36..3600]
@@ -185,23 +185,50 @@ let buildWalker options =
             | :? JsonArray as values -> values |> Seq.map (fun v -> v.GetValue<string>()) |> Seq.toList
             | _ -> invalidArg "--seen-requests" "Expected an array of effective construction request identities."
     let timer = Diagnostics.Stopwatch.StartNew()
+    let snapshotLock = obj ()
     let mutable lastSnapshot = -1.0
+    let mutable lastGeometry = -1.0
+    let mutable searchFinished = false
     let mutable observedState = initial
     let mutable observedProof = initial.Frontier.Head
     let mutable inspection: WalkerConstructionInspection option = None
+    let mutable lastInspection: (string * string * WalkerConstructionInspection) option = None
+    let mutable activity: WalkerConstructionProgress =
+        {Phase="preparing";Goal="";Rule="";Checked=0;Rejected=0;CacheHits=0;Current="Opening the construction proof."}
+    let mutable activityStarted = 0.0
+    let mutable applicable: int option = None
     let mutable detail = "Opening the construction proof."
     let mutable jointCalls,jointModels,jointBlocked,jointInconclusive = 0,0,0,0
     let mutable lastJointProblem = ""
     let mutable jointRejectedRoutes = 0
-    let appendEvent (text: string) =
-        File.AppendAllText(Path.Combine(directory,"construction-events.jsonl"),text.Replace("\n","").Replace("\r","")+"\n")
+    let appendEvent (text: string) = lock snapshotLock (fun () ->
+        File.AppendAllText(Path.Combine(directory,"construction-events.jsonl"),text.Replace("\n","").Replace("\r","")+"\n"))
     let writeSnapshot force =
         if force || timer.Elapsed.TotalSeconds-lastSnapshot>=0.5 then
             let stamp = DateTimeOffset.UtcNow.ToString("O")
             let document = {|
                 schemaVersion=1;requestId=requestId;updated=stamp;elapsedSeconds=timer.Elapsed.TotalSeconds
                 status=observedState.Status;detail=detail;proof=observedProof
+                node=ConstructionSearch.nodeId observedProof
                 openGoals=ConstructionSearch.openGoals observedProof;inspection=inspection
+                inspectionUpdated=if inspection.IsSome then lastInspection |> Option.map (fun (_,updated,_) -> updated) else None
+                previousInspection=
+                    if inspection.IsSome then None else
+                    lastInspection |> Option.map (fun (node,updated,entry) -> {|node=node;updated=updated;inspection=entry|})
+                activity={|phase=activity.Phase;goal=activity.Goal;rule=activity.Rule
+                           elapsedSeconds=timer.Elapsed.TotalSeconds-activityStarted
+                           ``checked``=activity.Checked;rejected=activity.Rejected;cacheHits=activity.CacheHits
+                           current=activity.Current;applicable=applicable|}
+                chosenProduction=
+                    observedProof.Steps |> List.tryLast |> Option.bind (fun step ->
+                        let bindings = observedProof.Steps |> List.take (observedProof.Steps.Length-1)
+                                       |> List.map (fun previous -> previous.Goal,previous.Choice)
+                        observedState.Domains |> List.tryFindBack (fun domain ->
+                            domain.Goal=step.Goal && domain.Bindings=bindings && List.contains step.Choice domain.Choices)
+                        |> Option.bind (fun domain ->
+                            domain.Choices |> List.tryFindIndex ((=) step.Choice)
+                            |> Option.map (fun index ->
+                                {|goal=step.Goal;rule=step.Rule;choice=step.Choice;index=index+1;total=domain.Choices.Length|})))
                 search={|visited=observedState.Visited;maximumStates=observedState.MaximumStates
                          frontier=observedState.Frontier.Length;pruned=observedState.Pruned;discarded=observedState.Discarded
                          deferred=observedState.Deferred.Length
@@ -226,7 +253,12 @@ let buildWalker options =
             |}
             appendEvent (Realization.json event)
             lastSnapshot <- timer.Elapsed.TotalSeconds
-    let observe state proof outcome =
+    let progress (entry: WalkerConstructionProgress) = lock snapshotLock (fun () ->
+        if entry.Phase<>activity.Phase || entry.Goal<>activity.Goal then activityStarted<-timer.Elapsed.TotalSeconds
+        activity <- entry
+        applicable <- None
+        writeSnapshot false)
+    let observe state proof outcome = lock snapshotLock (fun () ->
         if ConstructionSearch.nodeId proof<>ConstructionSearch.nodeId observedProof then inspection<-None
         observedState <- state
         observedProof <- proof
@@ -244,6 +276,20 @@ let buildWalker options =
             | Some(BlockedByAdvised(gate,_,advisory)) -> gate.Code+": yielding layout ("+advisory.Reason+")."
             | Some(Built _) -> "Local construction witness found; external admission is still required."
         match outcome with
+        | None ->
+            activityStarted <- timer.Elapsed.TotalSeconds
+            applicable <- None
+            let goal = ConstructionSearch.openGoals proof |> List.tryFind (fun goal -> not goal.External)
+            activity <- {Phase=if goal.IsSome then "enumerating" else "verifying"
+                         Goal=goal |> Option.map _.Id |> Option.defaultValue ""
+                         Rule="";Checked=0;Rejected=0;CacheHits=0;Current=detail}
+        | Some(Branch(goal,choices)) | Some(GuidedBranch(goal,choices,_)) | Some(AdvisedBranch(goal,choices,_)) ->
+            activity <- {activity with Phase="choices-ready";Goal=goal;Current=detail}
+            applicable <- Some choices.Length
+        | Some _ ->
+            activity <- {activity with Phase="checking";Current=detail}
+            applicable <- None
+        match outcome with
         | Some(Blocked gate) | Some(BlockedBy(gate,_)) | Some(BlockedByAdvised(gate,_,_)) ->
             let bindings = match outcome with Some(BlockedBy(_,bindings)) | Some(BlockedByAdvised(_,bindings,_)) -> bindings | _ -> []
             let event = {|
@@ -253,13 +299,20 @@ let buildWalker options =
             |}
             appendEvent (Realization.json event)
         | _ -> ()
-        writeSnapshot false
-    let inspect produce =
-        if timer.Elapsed.TotalSeconds-lastSnapshot>=0.5 then
+        writeSnapshot false)
+    let inspect produce = lock snapshotLock (fun () ->
+        if timer.Elapsed.TotalSeconds-lastGeometry>=0.5 then
             inspection <- Some(produce ())
+            lastGeometry <- timer.Elapsed.TotalSeconds
+            lastInspection <- Some(ConstructionSearch.nodeId observedProof,DateTimeOffset.UtcNow.ToString("O"),inspection.Value)
+            if activity.Goal=inspection.Value.Goal then
+                activity <- {activity with Checked=inspection.Value.Checked;Rejected=inspection.Value.Rejected
+                                           CacheHits=inspection.Value.CacheHits}
             detail <- $"Checking {inspection.Value.Goal}: {inspection.Value.Rule}."
-            writeSnapshot false
+            writeSnapshot false)
     writeSnapshot true
+    use heartbeat = new System.Threading.Timer(
+        (fun _ -> lock snapshotLock (fun () -> if not searchFinished then writeSnapshot false)),null,500,500)
     trace "planning" "running" 0 "Reserving the complete geared gait before choosing hardware, stock axles and support routes."
     let duplicate = List.contains requestId seenRequests
     let state,construction =
@@ -272,7 +325,9 @@ let buildWalker options =
             let check = solver |> Option.map (fun solver -> fun state proof -> solver.Check(state,proof))
             let planner = solver |> Option.map (fun solver ->
                 {Solve=fun proof nogoods problem ->
-                     jointCalls <- jointCalls+1
+                     progress {Phase="planning";Goal="joint-support";Rule="bounded-socket-plan"
+                               Checked=0;Rejected=0;CacheHits=0;Current = $"Solving support problem {problem.Id}."}
+                     lock snapshotLock (fun () -> jointCalls <- jointCalls+1)
                      solver.Plan(proof,nogoods,problem)
                  Report=fun problem result ->
                      let status,assignments,goals,bindings,reason =
@@ -295,12 +350,17 @@ let buildWalker options =
                      |}
                      File.WriteAllText(Path.Combine(directory,"joint-support-plan.json"),Realization.json report+"\n")
                      appendEvent (Realization.json report)})
-            let expansion = WalkerConstructionTheory.expansionPlannedObserved planner (Some inspect) request oracleScope
+            let expansion = WalkerConstructionTheory.expansionProgressObserved (Some progress) planner (Some inspect) request oracleScope
             ConstructionSearch.nextObservedWithConstraints check observe expansion initial
-    observedState <- state
-    state.Pending |> Option.iter (fun proof -> observedProof<-proof)
-    detail <- if duplicate then "Duplicate effective request skipped." else $"Search stopped: {state.Status}."
-    writeSnapshot true
+    lock snapshotLock (fun () ->
+        searchFinished <- true
+        observedState <- state
+        state.Pending |> Option.iter (fun proof ->
+            if ConstructionSearch.nodeId proof<>ConstructionSearch.nodeId observedProof then inspection<-None
+            observedProof<-proof)
+        detail <- if duplicate then "Duplicate effective request skipped." else $"Search stopped: {state.Status}."
+        activity <- {activity with Phase="stopped";Current=detail}
+        writeSnapshot true)
     File.WriteAllText(Path.Combine(directory,"construction-search.json"),Realization.json state+"\n")
     let generated =
         construction |> Option.toList |> List.map (fun built ->
@@ -520,7 +580,8 @@ let main argv =
                     match Map.tryFind "--example" options |> Option.defaultValue "four-bar" with
                     | "four-bar" -> (if shared then WalkerSeeds.sharedFourBar else WalkerSeeds.fourBar) (integer "--feet" 4 options)
                     | "walker1" -> (if shared then Walker1Seeds.sharedWalker else Walker1Seeds.walker) (integer "--feet" 2 options)
-                    | _ -> invalidArg "--example" "Expected four-bar or walker1."
+                    | "jansen" -> (if shared then JansenSeeds.sharedWalker else JansenSeeds.walker) (integer "--feet" 4 options)
+                    | _ -> invalidArg "--example" "Expected four-bar, walker1 or jansen."
             let directory = output options
             if Directory.Exists directory && not (Directory.EnumerateFileSystemEntries directory |> Seq.isEmpty) then
                 invalidArg "--output" "Output directory must be empty."

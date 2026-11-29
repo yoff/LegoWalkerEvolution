@@ -88,15 +88,19 @@ module WalkerPackagingTests =
         let initial = WalkerConstructionTheory.start request "inspection-oracle" 16 16
         let expected,witness = WalkerConstructionTheory.advance request "inspection-oracle" initial
         let inspections = ResizeArray<WalkerConstructionInspection>()
+        let progress = ResizeArray<WalkerConstructionProgress>()
         let actual,observed =
-            WalkerConstructionTheory.advanceObserved (fun _ _ _ -> ())
-                (fun produce -> inspections.Add(produce ())) request "inspection-oracle" initial
+            ConstructionSearch.nextObserved (fun _ _ _ -> ())
+                (WalkerConstructionTheory.expansionProgressObserved (Some progress.Add) None
+                    (Some(fun produce -> inspections.Add(produce ()))) request "inspection-oracle") initial
         Assert.Equal(expected,actual)
         Assert.Equal(witness |> Option.map _.Realized.AssemblyId,observed |> Option.map _.Realized.AssemblyId)
         Assert.NotEmpty inspections
         Assert.True(inspections |> Seq.exists (fun entry -> entry.Goal.Contains "support" || entry.Rule.Contains "route"))
         Assert.True(inspections |> Seq.exists (fun entry -> not entry.Candidate.IsEmpty && not entry.Reserved.IsEmpty))
         Assert.True(inspections |> Seq.exists (fun entry -> entry.Rejected>0))
+        Assert.Contains(progress,fun entry -> entry.Phase="preparing" && entry.Current.Contains "Sampling")
+        Assert.Contains(progress,fun entry -> entry.Phase="enumerating" && entry.Checked>0 && entry.Current<>"")
 
     [<Fact>]
     let ``three beam support closes axial reach using legal covered friction pins`` () =
@@ -436,6 +440,29 @@ module WalkerPackagingTests =
         Assert.Contains(conflicts,fun conflict -> conflict.Body="fixed-hardware")
 
     [<Fact>]
+    let ``combined layout ranking penalizes compensated overhang quadratically`` () =
+        let request = fixture ()
+        let masses = request.Targets |> List.map (fun target ->
+            let original = request.Source.Bodies |> List.collect _.Parts |> List.find (fun part -> part.Id=target.Placement.Id)
+            {Part=original.Id;MassKg=1.0;CenterLdu=original.Position})
+        let center = masses |> List.averageBy _.CenterLdu.X |> fun x ->
+            Vec3.create x (masses |> List.averageBy _.CenterLdu.Y) (masses |> List.averageBy _.CenterLdu.Z)
+        let model = {TotalMassKg=3.0;CenterOfMassLdu=center;SupportCenterLdu=center
+                     SupportHalfSpanLdu=Vec3.create 100 0 100;Components=masses;ScaffoldComponents=None}
+        let request = {request with Balance=Some model}
+        let spread distance = request.Targets |> List.map (fun target ->
+            let x = if target.Placement.Id=request.Source.MotorPart then distance
+                    elif target.Placement.Id="payload-battery" then -distance else 0.0
+            {target with Placement={target.Placement with Position=Vec3.add center (Vec3.create x 0 0)}})
+        let compact = request.Targets |> List.map (fun target ->
+            {target with Placement={target.Placement with Position=Vec3.add center (Vec3.create 20 0 0)}})
+        let wide = spread 100.0
+        Assert.True(WalkerConstructionTheory.balanceScore request wide < WalkerConstructionTheory.balanceScore request compact)
+        Assert.True(WalkerConstructionTheory.layoutScore request compact < WalkerConstructionTheory.layoutScore request wide)
+        Assert.Equal(4.0*WalkerConstructionTheory.inertiaScore request wide,
+                     WalkerConstructionTheory.inertiaScore request (spread 200.0),9)
+
+    [<Fact>]
     let ``balance ranks joint layouts before support routing and corrects battery for moved motor and receiver`` () =
         let request = fixture () |> forwardFrame
         let targets = request.Targets |> List.map (fun t ->
@@ -454,9 +481,9 @@ module WalkerPackagingTests =
                      |> Result.defaultWith (Realization.json >> failwith)
         let ranked = WalkerConstructionTheory.motionTargetOptions request screened |> Result.defaultWith (Realization.json >> failwith)
         Assert.InRange(ranked.Length,1,32)
-        let first = WalkerConstructionTheory.balanceScore request ranked.Head
-        Assert.True(first<WalkerConstructionTheory.balanceScore request legacy.Head*0.5)
-        Assert.All(ranked,fun targets -> Assert.True(first<=WalkerConstructionTheory.balanceScore request targets+1e-9))
+        let first = WalkerConstructionTheory.layoutScore request ranked.Head
+        Assert.True(first<WalkerConstructionTheory.layoutScore request legacy.Head)
+        Assert.All(ranked,fun targets -> Assert.True(first<=WalkerConstructionTheory.layoutScore request targets+1e-9))
         let positions =
             request.Targets |> List.map (fun t ->
                 let delta = if t.Placement.Id=request.Source.MotorPart then Vec3.create 0 0 20

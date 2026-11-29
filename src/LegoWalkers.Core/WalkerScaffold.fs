@@ -34,7 +34,7 @@ module WalkerScaffold =
             {model with TotalMassKg=mass;CenterOfMassLdu=Vec3.scale (1.0/mass) moment
                         ScaffoldComponents=model.ScaffoldComponents |> Option.map (List.filter (fun c -> selected.ContainsKey c.Part))})
 
-    let optionsObserved inspect (request: WalkerPackagingRequest) screened =
+    let optionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =
         let ids =
             (request.Source.Bodies |> List.collect _.Parts) @ request.Source.Mounts
             @ (request.Source.Connections |> List.map _.Placement) |> List.map _.Id
@@ -72,15 +72,24 @@ module WalkerScaffold =
         WalkerPackaging.motionSpace walking screened |> Result.map (fun space ->
             let checkedParts = Dictionary<WalkerPlacement,bool>()
             let mutable examined,rejected,hits = 0,0,0
+            let report (part: WalkerPlacement) =
+                progress |> Option.iter (fun report ->
+                    report {Phase="enumerating";Goal="frame";Rule="relocate-backbone-and-route-walking-sockets"
+                            Checked=examined;Rejected=rejected;CacheHits=hits
+                            Current = $"{part.Id} ({part.Part})"})
             let clear part =
-                match checkedParts.TryGetValue part with
-                | true,accepted -> hits<-hits+1;accepted
-                | _ ->
-                    let accepted = WalkerMotionSpace.fits space ground [part]
-                    checkedParts.Add(part,accepted)
-                    examined<-examined+1
-                    if not accepted then rejected<-rejected+1
-                    accepted
+                report part
+                let accepted =
+                    match checkedParts.TryGetValue part with
+                    | true,accepted -> hits<-hits+1;accepted
+                    | _ ->
+                        let accepted = WalkerMotionSpace.fits space ground [part]
+                        checkedParts.Add(part,accepted)
+                        examined<-examined+1
+                        if not accepted then rejected<-rejected+1
+                        accepted
+                report part
+                accepted
             let shifts =
                 [Vec3.create 0 -24 0;Vec3.create 0 -48 0;Vec3.create 0 -72 0
                  Vec3.create -40 -24 0;Vec3.create 40 -24 0
@@ -146,5 +155,7 @@ module WalkerScaffold =
             if request.Targets |> List.forall (fun t -> t.ToleranceLdu=Vec3.zero) then
                 request.Source::candidates
             else candidates @ [request.Source])
+
+    let optionsObserved inspect request screened = optionsProgressObserved None inspect request screened
 
     let options request screened = optionsObserved None request screened

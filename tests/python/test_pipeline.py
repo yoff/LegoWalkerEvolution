@@ -209,7 +209,7 @@ def test_live_construction_snapshot_reaches_contribution_owner_and_is_read_only(
     pipeline.update_startup(archive, batch, "human", "running", "building: alternatives")
     path = archive.directory / "user-motion-builds/human/attempt-001/construction-live.json"
     document = {
-        "schemaVersion": 1, "requestId": "a"*64, "dynamicTrials": 0,
+        "schemaVersion": 1, "requestId": "a"*64, "dynamicTrials": 0, "status": "searching",
         "updated": datetime.now(timezone.utc).isoformat(), "proof": {"goals": [], "steps": []},
         "search": {"visited": 10}, "inspection": None,
     }
@@ -226,6 +226,28 @@ def test_live_construction_snapshot_reaches_contribution_owner_and_is_read_only(
     write_json(path, document)
     with pytest.raises(AdapterError, match="Invalid live construction snapshot"):
         snapshot(archive)
+
+
+@pytest.mark.parametrize("stage,status", [
+    ("screening", "searching"), ("screening", "awaiting-oracle"),
+    ("building", "awaiting-oracle"), ("building", "state-bound-reached"),
+])
+def test_construction_history_is_not_a_live_builder_after_stage_or_search_handoff(archive, stage, status):
+    from legowalkers_sim.bridge import write_json
+    batch = pipeline.begin_startup(archive)
+    pipeline.queue_startup(archive, batch, [("human", "admission", "Trudge")])
+    pipeline.update_startup(archive, batch, "human", "running", stage + ": retained construction")
+    path = archive.directory / "user-motion-builds/human/attempt-001/construction-live.json"
+    write_json(path, {
+        "schemaVersion": 1, "requestId": "a"*64, "dynamicTrials": 0, "status": status,
+        "updated": datetime.now(timezone.utc).isoformat(), "proof": {"goals": [], "steps": []},
+        "search": {"visited": 107}, "inspection": None,
+    })
+    original = path.read_bytes()
+    item = stages(snapshot(archive))[stage]["items"][0]
+    assert not item["construction"]["live"]["workerRunning"]
+    assert item["construction"]["live"]["status"] == status
+    assert path.read_bytes() == original and archive.counts() == {}
 
 
 def test_unknown_lifecycle_state_is_rejected_instead_of_becoming_an_unowned_item(archive):

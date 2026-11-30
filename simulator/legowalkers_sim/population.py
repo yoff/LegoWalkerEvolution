@@ -2,11 +2,11 @@
 
 from collections import Counter
 import json
-from pathlib import Path
 import random
 
 from .bridge import AdapterError
 from .evolution import fitness, is_qualified
+from .provenance import read_upgrade
 
 
 POLICY = {
@@ -23,13 +23,12 @@ POLICY = {
 def family_map(archive):
     roots = list(archive.db.execute(
         "SELECT id,design FROM births WHERE parent IS NULL AND status!='duplicate' ORDER BY id"))
-    metadata = archive.directory / "upgrade.json"
+    metadata = read_upgrade(archive.directory)
     origins = {}
-    if metadata.exists():
-        for parent in json.loads(metadata.read_text())["parents"]:
-            if "founder" in parent:
-                source, birth = parent["founder"]
-                origins[parent.get("targetDesign", parent["sourceDesign"])] = (str(Path(source).resolve()), birth)
+    if metadata is not None:
+        for parent in metadata.parents:
+            if parent.founder is not None:
+                origins[parent.target_design] = (str(parent.founder.archive), parent.founder.birth)
     anchors, groups = {}, {}
     for root in roots:
         origin = origins.get(root["design"], (str(archive.directory), root["id"]))

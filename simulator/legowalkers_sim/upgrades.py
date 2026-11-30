@@ -14,6 +14,7 @@ from urllib.request import urlopen
 
 from .bridge import AdapterError, write_json
 from .evolution import Archive, ROOT, now
+from .provenance import parse_upgrade, read_upgrade
 
 
 def _origin(directory, birth, seen=()):
@@ -33,12 +34,11 @@ def _origin(directory, birth, seen=()):
         if row is None:
             raise AdapterError("Unknown birth while resolving its founder neighborhood.")
         root, design = row["id"], row["design"]
-    metadata = directory / "upgrade.json"
-    if metadata.exists():
-        previous = json.loads(metadata.read_text())
-        parent = next((p for p in previous["parents"] if p.get("targetDesign", p["sourceDesign"]) == design), None)
+    previous = read_upgrade(directory)
+    if previous is not None:
+        parent = next((p for p in previous.parents if p.target_design == design), None)
         if parent is not None:
-            return _origin(parent.get("sourceArchive", previous["sourceArchive"]), parent["sourceBirth"],
+            return _origin(parent.source.archive, parent.source.birth,
                            (*seen, (directory, birth)))
     return str(directory), root
 
@@ -98,9 +98,9 @@ def _population_seeds(sources):
                     AND NOT EXISTS(SELECT 1 FROM reused_evaluations r WHERE r.birth=b.id)
                     ORDER BY b.id
                 """)]
-            metadata = archive.directory / "upgrade.json"
-            historical = ({parent.get("targetDesign", parent["sourceDesign"]): parent.get("historicalMeasurement", True)
-                           for parent in json.loads(metadata.read_text())["parents"]} if metadata.exists() else {})
+            metadata = read_upgrade(archive.directory)
+            historical = ({parent.target_design: parent.historical_measurement
+                           for parent in metadata.parents} if metadata is not None else {})
             for row in rows:
                 origin = _origin(directory, row["birth"])
                 candidates.append({**row, "family": origin, "founder": list(origin),
@@ -158,12 +158,10 @@ def _contribution_seeds(directory):
 
 
 def design_aliases(directory):
-    metadata = Path(directory) / "upgrade.json"
-    if not metadata.exists():
+    previous = read_upgrade(directory)
+    if previous is None:
         return {}
-    previous = json.loads(metadata.read_text())
-    return {parent["sourceDesign"]: parent.get("targetDesign", parent["sourceDesign"])
-            for parent in previous["parents"]}
+    return {parent.source_design: parent.target_design for parent in previous.parents}
 
 
 def prepare(directory, *, target=None, sources=None, generator=None, additional_parents=()):
@@ -239,12 +237,14 @@ def prepare(directory, *, target=None, sources=None, generator=None, additional_
         write_json(final / "seeds.json", descriptor)
         seeds = final
     from .cycles import VERSION as gait_version
-    write_json(target / "upgrade.json", {
+    metadata = {
         "schemaVersion": 1, "sourceArchive": str(directory), "created": now(),
         "parents": parents, "policy": gait_version,
         "mutationVersion": POLICY["mutationVersion"],
         "population": POLICY["population"],
-        "note": "Designs carried forward; measurements require compatibility checks. Zero trials authorized."})
+        "note": "Designs carried forward; measurements require compatibility checks. Zero trials authorized."}
+    parse_upgrade(metadata)
+    write_json(target / "upgrade.json", metadata)
     return target, seeds
 
 

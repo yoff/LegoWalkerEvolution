@@ -818,7 +818,7 @@ def protocol_definition(generator, library, options, profile):
     sources = [*sorted((ROOT / "src/LegoWalkers.Core").glob("*.fs")),
                *[Path(__file__).with_name(name) for name in
                  ("bridge.py", "collision.py", "evaluation.py", "joint_tree.py", "spatial_gears.py", "stance_support.py", "motion_carry.py", "motor.py", "payload.py", "ground.py", "schema.py", "evolution.py",
-                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "trial_accounting.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
+                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "trial_accounting.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "provenance.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
                ROOT / "src/LegoWalkers.Cli/Program.fs"]
     sources = sorted(set(sources) | {ROOT / name for name in SCIENTIFIC_SOURCES})
     settings = asdict(options)

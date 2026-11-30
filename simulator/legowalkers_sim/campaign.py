@@ -19,7 +19,7 @@ from .evolution import canonical, evidence_invalidation, is_qualified, locked, n
 from .gallery import atomic_text, document, esc
 from .observations import PHYSICS_SOURCES, compatible_evaluation
 from .pipeline import qualified_walkers, recent_qualified
-from .proposal_forest import portable_seed_provenance
+from .provenance import ImportedFounder, classify_parents, read_upgrade
 from .upgrades import prepare
 
 
@@ -217,8 +217,9 @@ class CampaignController:
                 paths = [Path(initial).resolve()]
                 pending = sorted(paths[0].parent.glob(paths[0].name + "-upgrade-*"))
                 while pending:
-                    matched = [p for p in pending if (p / "archive.sqlite3").exists() and (p / "upgrade.json").exists()
-                               and Path(json.loads((p / "upgrade.json").read_text())["sourceArchive"]).resolve() in paths]
+                    matched = [p for p in pending if (p / "archive.sqlite3").exists()
+                               and (provenance := read_upgrade(p)) is not None
+                               and provenance.source_archive in paths]
                     if not matched:
                         break
                     paths.extend(matched)
@@ -600,57 +601,55 @@ class CampaignController:
                             + content + "</section>", dashboard=True)
 
     def _carried(self):
-        metadata = self.directory / "upgrade.json"
-        if not metadata.exists():
+        provenance = read_upgrade(self.directory)
+        if provenance is None:
             return ""
-        provenance = json.loads(metadata.read_text())
-        parents = provenance["parents"]
+        sources = classify_parents(provenance, self.state["versions"])
         cards = []
         imported = []
         with database(self.directory) as db:
             measured = {r[0] for r in db.execute(
                 "SELECT b.design FROM births b JOIN evaluations e ON e.birth=b.id WHERE e.status='complete' "
                 "UNION SELECT b.design FROM births b JOIN reused_evaluations r ON r.birth=b.id")}
-        for parent in parents:
-            source = parent.get("sourceArchive", provenance["sourceArchive"])
-            version = next((v for v in self.state["versions"]
-                            if Path(v["archive"]).resolve() == Path(source).resolve()), None)
-            if version is None:
-                seed = portable_seed_provenance(parent, source)
+        for origin in sources:
+            parent = origin.parent
+            source = parent.source.archive
+            if isinstance(origin, ImportedFounder):
+                seed = origin.seed
                 label = ("Current measurement available"
-                         if parent.get("targetDesign", parent["sourceDesign"]) in measured else
+                         if parent.target_design in measured else
                          "Imported source — not yet measured")
-                imported.append(f'<article class="card"><h3>{esc(seed["label"])}</h3><p>{label}</p>'
+                imported.append(f'<article class="card"><h3>{esc(seed.label)}</h3><p>{label}</p>'
                                 '<p class="muted">New founder; no historical fitness inherited.</p>'
-                                f'<a href="/workbench.html?node={seed["node"]}">Source and workbench ancestry</a></article>')
+                                f'<a href="/workbench.html?node={seed.node}">Source and workbench ancestry</a></article>')
                 continue
-            prefix = f'/versions/{version["id"]}/'
-            design = Path(source) / "designs" / parent["sourceDesign"]
-            media_version = version
+            prefix = f'/versions/{origin.version}/'
+            design = source / "designs" / parent.source_design
+            media_version, media_archive = origin.version, source
             clips = []
             for candidate in reversed(self.state["versions"]):
-                found = sorted((Path(candidate["archive"]) / "designs" / parent["sourceDesign"] / "render").glob("walker-v2*.mp4"))
+                found = sorted((Path(candidate["archive"]) / "designs" / parent.source_design / "render").glob("walker-v2*.mp4"))
                 if found:
-                    media_version, clips = candidate, found
+                    media_version, media_archive, clips = candidate["id"], Path(candidate["archive"]), found
                     break
             image = next((p for p in (design / "render/walker-v2.png", design / "assembly-render/walker-v2.png") if p.exists()), None)
             if clips:
-                src = f'/versions/{media_version["id"]}/' + quote(str(clips[0].relative_to(Path(media_version["archive"]))))
+                src = f'/versions/{media_version}/' + quote(str(clips[0].relative_to(media_archive)))
                 media = f'<video controls muted loop preload="none"><source src="{src}" type="video/mp4"></video>'
             elif image:
-                src = prefix + quote(str(image.relative_to(Path(source))))
+                src = prefix + quote(str(image.relative_to(source)))
                 media = f'<img src="{src}" alt="Carried-forward robot">'
             else:
                 media = '<div class="empty">Inherited physical design</div>'
-            label = ("Current measurement available" if parent.get("targetDesign", parent["sourceDesign"]) in measured else
-                     "Historical measurement — needs evaluation under current rules" if parent.get("historicalMeasurement", True) else
+            label = ("Current measurement available" if parent.target_design in measured else
+                     "Historical measurement — needs evaluation under current rules" if parent.historical_measurement else
                      "Carried forward — not yet measured")
             conversion = ('<p class="muted">Shared leg templates bound; geometry and gait unchanged.</p>'
-                          if parent.get("targetDesign", parent["sourceDesign"]) != parent["sourceDesign"] else "")
+                          if parent.target_design != parent.source_design else "")
             manifest = json.loads((design / "candidate/manifest.json").read_text())
-            cards.append(f'<article class="card"><h3>{esc(parent["seed"])} · {manifest["motion"]["footCount"]} feet</h3><p>{label}</p>{conversion}{media}'
-                         f'<p class="muted">Media from {esc(media_version["id"])}; earlier ancestry through {esc(version["id"])}.</p>'
-                         f'<a href="{prefix}history/{parent["sourceBirth"]:04d}.html">Earlier robot and ancestry</a></article>')
+            cards.append(f'<article class="card"><h3>{esc(parent.seed)} · {manifest["motion"]["footCount"]} feet</h3><p>{label}</p>{conversion}{media}'
+                         f'<p class="muted">Media from {esc(media_version)}; earlier ancestry through {esc(origin.version)}.</p>'
+                         f'<a href="{prefix}history/{parent.source.birth:04d}.html">Earlier robot and ancestry</a></article>')
         carried = ('<section><h2>Carried-forward population</h2><div class="grid">' +
                    "".join(cards) + "</div></section>") if cards else ""
         founders = ('<section><h2>Imported founders</h2><div class="grid">' +

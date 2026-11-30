@@ -162,6 +162,7 @@ do not establish those facts by themselves.
 | `Archive` / `trial_accounting.py` | Bind reservations, ownership and legal transitions transactionally. | Atomicity with filesystem publication. |
 | `qualification.py` | Derive one decision from measured evidence and frozen rejection policy. | Truth or provenance of supplied measurements. |
 | `scientific_identity.py` | Bind scientific conditions and verify the declared frozen source closure. | Transitive source identity of runtime packages. |
+| `provenance.py` | Validate prepared ancestry and distinguish registered carry-forward from explicit portable founders. | Source-file integrity, physical admission or measured fitness. |
 | `pipeline.py` / dashboard | Project lifecycle, activities and geometry provenance without altering accounting. | Admission or qualification from a render. |
 
 ### First milestone: protected motion/realization and motor-layout ranking
@@ -334,6 +335,34 @@ Only the ordinary episode constructor and independent screening can make that
 source eligible for powered evaluation. Importing, contributing and preparing
 neither reserve trials nor increase authorization. Filesystem publication and
 the workbench registry remain a recovery boundary, not a cross-store transaction.
+
+### Completed milestone: one checked source-provenance boundary
+
+`provenance.py` owns the legacy-compatible reader for `upgrade.json`. Raw metadata
+becomes immutable archive/birth references and prepared-parent records. The owner
+checks schema, identities, positive birth numbers, measurement flags, optional
+portable-source metadata and unambiguous source/target designs before any
+consumer uses them. Missing metadata means an original archive; malformed metadata is an
+explicit error, never an empty history.
+
+One classifier resolves those records against the campaign registry and returns
+either `CampaignCarry` or `ImportedFounder`. A carried source owns its registered
+version; an imported source owns its portable provenance and workbench link.
+Portable provenance does not override an actual registered carry-forward source.
+The dashboard and forest consume these variants rather than independently
+guessing which fields imply an earlier campaign version. Founder resolution,
+population family grouping, design aliases and historical-measurement retention
+consume the same checked parent records. Preparation validates its output using
+the same reader before publication; on-disk schema version 1 stays unchanged.
+
+Completion checks cover first imports, subsequent carry-forward, legacy defaults
+and malformed/ambiguous inputs. Focused regressions passed, as did read-only
+validation across the retained live history without changing runtime,
+accounting or stored archive files.
+The new owner is included in future frozen runtime fingerprints. This is a
+checked read model, not an opaque admission capability: registry membership and
+metadata do not prove source-file integrity, physical construction, fitness or
+atomic filesystem publication. Archive/seed owners retain those checks.
 
 This milestone deliberately does not convert every search domain or every
 validated Python value. The remaining work is tracked by architectural boundary:

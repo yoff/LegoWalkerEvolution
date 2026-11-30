@@ -10,6 +10,7 @@ import sqlite3
 
 from .bridge import AdapterError
 from .evolution import Archive, category_descriptors, fitness, is_qualified
+from .provenance import ImportedFounder, classify_parents, read_upgrade
 
 
 STATES = {
@@ -267,18 +268,7 @@ def _version_key(version, key):
     return f"{key[0]}{version}:{key[1:]}"
 
 
-def portable_seed_provenance(parent, source):
-    seed = parent.get("portableSeed")
-    if (not isinstance(seed, dict) or not isinstance(seed.get("id"), str)
-            or not isinstance(seed.get("label"), str)
-            or not isinstance(seed.get("node"), str)
-            or not re.fullmatch("[a-f0-9]{32}", seed["node"])):
-        raise AdapterError(f"Population carry-forward source is not registered: {source}.")
-    return seed
-
-
 def campaign_nodes(versions, active):
-    registered = {Path(version["archive"]).resolve(): version["id"] for version in versions}
     result = []
     for version in versions:
         identifier = version["id"]
@@ -289,33 +279,26 @@ def campaign_nodes(versions, active):
                 "SELECT id,design FROM births WHERE parent IS NULL")}
         carried = {}
         portable = {}
-        metadata = directory / "upgrade.json"
-        if metadata.exists():
-            provenance = json.loads(metadata.read_text())
-            for parent in provenance["parents"]:
-                source = Path(parent.get("sourceArchive", provenance["sourceArchive"])).resolve()
-                if source not in registered:
-                    seed = portable_seed_provenance(parent, source)
-                    design = parent.get("targetDesign", parent["sourceDesign"])
-                    if design not in roots:
-                        raise AdapterError(f"Forest portable founder has no root in {identifier}.")
-                    portable[roots[design]] = seed
-                    continue
-                design = parent.get("targetDesign", parent["sourceDesign"])
+        provenance = read_upgrade(directory)
+        if provenance is not None:
+            for source in classify_parents(provenance, versions):
+                design = source.parent.target_design
                 if design not in roots:
                     raise AdapterError(f"Forest carry-forward design has no root in {identifier}.")
-                carried[roots[design]] = (
-                    registered[source], f'b{parent["sourceBirth"]}')
+                if isinstance(source, ImportedFounder):
+                    portable[roots[design]] = source.seed
+                else:
+                    carried[roots[design]] = (source.version, f'b{source.parent.source.birth}')
         for node in items:
             parents = tuple(_version_key(identifier, parent) for parent in node.parents)
             operation, detail = node.operation, f"{identifier}: {node.detail}"
             if node.key in portable:
                 seed = portable[node.key]
                 operation = "import portable seed"
-                detail += (f" New founder: {seed['label']} ({seed['id']}). "
+                detail += (f" New founder: {seed.label} ({seed.identifier}). "
                            "Imported motion/control source; no ancestry or fitness inherited.")
-                node = replace(node, contribution=True, contribution_name=seed["label"],
-                               contribution_href=f"/workbench.html?node={seed['node']}")
+                node = replace(node, contribution=True, contribution_name=seed.label,
+                               contribution_href=f"/workbench.html?node={seed.node}")
             if node.key in carried:
                 source_version, source_birth = carried[node.key]
                 parents = (_version_key(source_version, source_birth),)

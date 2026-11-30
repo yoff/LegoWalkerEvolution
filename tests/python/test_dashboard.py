@@ -181,6 +181,17 @@ def test_preparation_and_resume_controls_appear_together_before_candidate_pipeli
     assert html.index('id="upgrade-status"') < html.index('id="candidate-pipeline"')
 
 
+def test_rendering_controls_appear_at_the_top_before_episode_controls_and_pipeline():
+    from legowalkers_sim.gallery import document
+
+    html = document("Dashboard", "", dashboard=True)
+    assert html.index('id="animation-rendering"') < html.index('id="live-controls"')
+    for control in ("start-rendering", "stop-rendering", "render-status", "render-log"):
+        assert html.count(f'id="{control}"') == 1
+        assert html.index(f'id="{control}"') < html.index('id="candidate-pipeline"')
+    assert 'id="animation-rendering"' not in document("History", "")
+
+
 @pytest.mark.parametrize("path", ["/api/forest", "/forest.html", "/"])
 def test_campaign_forest_rendering_does_not_block_status(path, tmp_path, monkeypatch):
     from legowalkers_sim import dashboard

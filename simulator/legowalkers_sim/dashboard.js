@@ -74,6 +74,10 @@
     }, true);
     if (!["http:", "https:"].includes(location.protocol) || !document.getElementById("start-episode")) return;
     if (location.pathname.startsWith("/archives/") || location.pathname.startsWith("/versions/")) return;
+    // Older generated pages still place rendering below the pipeline.
+    const renderingPanel = document.getElementById("animation-rendering");
+    const episodeControls = document.getElementById("live-controls");
+    if (renderingPanel && episodeControls) episodeControls.before(renderingPanel);
     const button = document.getElementById("start-episode");
     const pause = document.getElementById("pause-episode") || document.createElement("button");
     if (!pause.id) {
@@ -140,9 +144,9 @@
         if (!navigation) return;
         const incoming = navigation.cloneNode(false);
         const targets = [
+            [document.getElementById("animation-rendering"), "Rendering"],
             [document.getElementById("live-controls"), "Episode / pipeline"],
             [document.getElementById("qualified-walkers"), "Qualified walkers"],
-            [document.getElementById("animation-rendering"), "Rendering"],
             [document.getElementById("pipeline-board"), "Walker board"],
         ];
         for (const section of candidatePipeline.querySelectorAll(".pipeline-stage")) {

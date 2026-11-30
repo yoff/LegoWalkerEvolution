@@ -166,18 +166,18 @@ Neither is live physics footage. Preview rendering runs automatically in a separ
 <p class="muted">Updates preserve earlier results and never authorize simulations.
 The stable experiment dashboard carries unused allowance forward and keeps earlier versions read-only.</p></section>""" if dashboard else ""
     if dashboard:
-        controls += """<section class="panel" id="qualified-walkers" aria-label="Recently qualified walkers">
-<h2>Recently qualified walkers</h2>
-<div id="qualified-walkers-content"><p>Recorded qualifications connect with the live dashboard.</p></div>
-</section>
-<section class="panel" id="animation-rendering" aria-label="Animation rendering">
+        controls = """<section class="panel" id="animation-rendering" aria-label="Animation rendering">
 <h3>Animation rendering</h3>
 <button id="start-rendering" type="button" hidden disabled>Start rendering</button>
 <button id="stop-rendering" type="button" hidden disabled>Stop rendering</button>
 <p id="render-status" role="status">Static snapshot. Rendering controls require the live dashboard.</p>
 <p class="muted">Uses saved poses only. No simulation trials are spent. Stop cancels the current render; start resumes unfinished work.</p>
 <p id="render-error" class="bad" role="alert"></p><a id="render-log" hidden>Rendering log</a>
-<div id="recent-renders" hidden><h4>Recently rendered</h4><ul id="render-links"></ul></div></section>"""
+<div id="recent-renders" hidden><h4>Recently rendered</h4><ul id="render-links"></ul></div></section>""" + controls + """
+<section class="panel" id="qualified-walkers" aria-label="Recently qualified walkers">
+<h2>Recently qualified walkers</h2>
+<div id="qualified-walkers-content"><p>Recorded qualifications connect with the live dashboard.</p></div>
+</section>"""
     script = ("<script>" + Path(__file__).with_name("dashboard.js").read_text(encoding="utf-8") + "</script>"
               if dashboard or 'class="forest-scroll"' in body else "")
     script = motion_script() + ('<script data-forest-explorer-script>'

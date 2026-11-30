@@ -75,6 +75,8 @@ Open <http://127.0.0.1:8788/>. Starting the dashboard may prepare and statically
 screen a version; it does not authorize powered trials. Use the dashboard's
 episode action to authorize a bounded number of full trials. Start with low
 parallelism if construction or screening is expensive.
+Animation rendering controls sit above the pipeline; rendering uses saved poses
+and spends no simulation trials.
 
 To start with only the balanced L:
 

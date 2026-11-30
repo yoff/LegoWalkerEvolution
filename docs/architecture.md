@@ -326,6 +326,8 @@ fitness. A new source family blocks Resume until explicit preparation includes
 it in the immutable native inputs. The existing population-retention rules and
 capacity checks apply. The campaign forest presents the first import as a new
 root with a link back to its workbench source, not a fictional campaign parent.
+The dashboard lists these sources separately as imported founders, without
+inventing an earlier campaign version or historical media.
 Subsequent versions preserve real carry-forward ancestry.
 
 Only the ordinary episode constructor and independent screening can make that

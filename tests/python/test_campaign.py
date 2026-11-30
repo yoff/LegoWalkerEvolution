@@ -698,6 +698,30 @@ def test_forest_rejects_unregistered_carry_forward_sources(setup):
     write_json(path, provenance)
     with pytest.raises(AdapterError, match="carry-forward source is not registered"):
         campaign_snapshot(campaign.state["versions"], campaign.state["active"])
+    with pytest.raises(AdapterError, match="carry-forward source is not registered"):
+        campaign.dashboard_page()
+
+
+@pytest.mark.parametrize("measured", [False, True])
+def test_dashboard_renders_external_portable_founder_card_without_campaign_ancestry(setup, measured):
+    if not measured:
+        setup.target["evaluation"]["duration"] += 1
+    campaign = setup.create()
+    campaign.ensure_latest()
+    path = campaign.directory / "upgrade.json"
+    provenance = json.loads(path.read_text())
+    parent, = provenance["parents"]
+    parent["sourceArchive"] = str(campaign.root / "portable-source")
+    parent["portableSeed"] = {"id": "example", "label": "Portable founder", "node": "c" * 32}
+    write_json(path, provenance)
+    page = campaign.dashboard_page()
+    assert "Imported founders" in page and "Portable founder" in page
+    assert "New founder; no historical fitness inherited." in page
+    assert f'/workbench.html?node={"c" * 32}' in page
+    assert "Earlier robot and ancestry" not in page and "Media from" not in page
+    assert ("Current measurement available" if measured else "Imported source — not yet measured") in page
+    assert (campaign.status()["used"], campaign.status()["budget"]) == (1, 3)
+    assert setup.launched == []
 
 
 def test_an_archive_cannot_be_adopted_by_two_experiments(setup):

@@ -267,6 +267,16 @@ def _version_key(version, key):
     return f"{key[0]}{version}:{key[1:]}"
 
 
+def portable_seed_provenance(parent, source):
+    seed = parent.get("portableSeed")
+    if (not isinstance(seed, dict) or not isinstance(seed.get("id"), str)
+            or not isinstance(seed.get("label"), str)
+            or not isinstance(seed.get("node"), str)
+            or not re.fullmatch("[a-f0-9]{32}", seed["node"])):
+        raise AdapterError(f"Population carry-forward source is not registered: {source}.")
+    return seed
+
+
 def campaign_nodes(versions, active):
     registered = {Path(version["archive"]).resolve(): version["id"] for version in versions}
     result = []
@@ -285,12 +295,7 @@ def campaign_nodes(versions, active):
             for parent in provenance["parents"]:
                 source = Path(parent.get("sourceArchive", provenance["sourceArchive"])).resolve()
                 if source not in registered:
-                    seed = parent.get("portableSeed")
-                    if (not isinstance(seed, dict) or not isinstance(seed.get("id"), str)
-                            or not isinstance(seed.get("label"), str)
-                            or not isinstance(seed.get("node"), str)
-                            or not re.fullmatch("[a-f0-9]{32}", seed["node"])):
-                        raise AdapterError(f"Forest carry-forward source is not registered: {source}.")
+                    seed = portable_seed_provenance(parent, source)
                     design = parent.get("targetDesign", parent["sourceDesign"])
                     if design not in roots:
                         raise AdapterError(f"Forest portable founder has no root in {identifier}.")

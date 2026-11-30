@@ -19,6 +19,7 @@ from .evolution import canonical, evidence_invalidation, is_qualified, locked, n
 from .gallery import atomic_text, document, esc
 from .observations import PHYSICS_SOURCES, compatible_evaluation
 from .pipeline import qualified_walkers, recent_qualified
+from .proposal_forest import portable_seed_provenance
 from .upgrades import prepare
 
 
@@ -605,13 +606,24 @@ class CampaignController:
         provenance = json.loads(metadata.read_text())
         parents = provenance["parents"]
         cards = []
+        imported = []
         with database(self.directory) as db:
             measured = {r[0] for r in db.execute(
                 "SELECT b.design FROM births b JOIN evaluations e ON e.birth=b.id WHERE e.status='complete' "
                 "UNION SELECT b.design FROM births b JOIN reused_evaluations r ON r.birth=b.id")}
         for parent in parents:
             source = parent.get("sourceArchive", provenance["sourceArchive"])
-            version = next(v for v in self.state["versions"] if v["archive"] == source)
+            version = next((v for v in self.state["versions"]
+                            if Path(v["archive"]).resolve() == Path(source).resolve()), None)
+            if version is None:
+                seed = portable_seed_provenance(parent, source)
+                label = ("Current measurement available"
+                         if parent.get("targetDesign", parent["sourceDesign"]) in measured else
+                         "Imported source — not yet measured")
+                imported.append(f'<article class="card"><h3>{esc(seed["label"])}</h3><p>{label}</p>'
+                                '<p class="muted">New founder; no historical fitness inherited.</p>'
+                                f'<a href="/workbench.html?node={seed["node"]}">Source and workbench ancestry</a></article>')
+                continue
             prefix = f'/versions/{version["id"]}/'
             design = Path(source) / "designs" / parent["sourceDesign"]
             media_version = version
@@ -639,4 +651,8 @@ class CampaignController:
             cards.append(f'<article class="card"><h3>{esc(parent["seed"])} · {manifest["motion"]["footCount"]} feet</h3><p>{label}</p>{conversion}{media}'
                          f'<p class="muted">Media from {esc(media_version["id"])}; earlier ancestry through {esc(version["id"])}.</p>'
                          f'<a href="{prefix}history/{parent["sourceBirth"]:04d}.html">Earlier robot and ancestry</a></article>')
-        return '<section><h2>Carried-forward population</h2><div class="grid">' + "".join(cards) + "</div></section>"
+        carried = ('<section><h2>Carried-forward population</h2><div class="grid">' +
+                   "".join(cards) + "</div></section>") if cards else ""
+        founders = ('<section><h2>Imported founders</h2><div class="grid">' +
+                    "".join(imported) + "</div></section>") if imported else ""
+        return carried + founders

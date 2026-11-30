@@ -3,7 +3,7 @@
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import json
 import os
@@ -50,11 +50,169 @@ class PipelineStage(str, Enum):
     CARRIED_FORWARD = "motion-carried-forward"
 
 
+class CandidateLifecycle(str, Enum):
+    PENDING = "pending"
+    CONSTRUCTING = "constructing"
+    ADMISSION = "admission"
+    READY = "ready"
+    EVALUATING = "evaluating"
+    COMPLETE = "complete"
+    REJECTED = "rejected"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+    DUPLICATE = "duplicate"
+    CARRIED_FORWARD = "motion-carried-forward"
+    UNMEASURED_PARENT = "unmeasured-parent"
+
+
+class ActivityKind(str, Enum):
+    CONSTRUCTION = "construction"
+    SCREENING = "screening"
+    PREFIX = "simulation-prefix"
+    SIMULATION = "simulation"
+    PREVIEW = "assembly-preview"
+    ANIMATION = "animation"
+
+
+class ActivityStatus(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    PAUSED = "paused"
+    COMPLETE = "complete"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class PipelineActivity:
+    kind: ActivityKind
+    status: ActivityStatus
+    error: str | None = None
+
+    @property
+    def item(self):
+        return {"kind": self.kind.value, "status": self.status.value, "error": self.error}
+
+
+class GeometryRole(str, Enum):
+    CURRENT_PROOF = "current-proof"
+    RETAINED_PROOF = "retained-proof"
+    COUNTERFACTUAL = "counterfactual"
+    UNBOUND = "unbound"
+
+
+@dataclass(frozen=True)
+class GeometryCheckpoint:
+    role: GeometryRole
+    request: str | None
+    node: str | None
+    updated: str | None
+
+    def __post_init__(self):
+        if self.role is not GeometryRole.UNBOUND and any(
+                not isinstance(value, str) or len(value) != 64 for value in (self.request, self.node)):
+            raise AdapterError("Bound construction geometry requires request and proof-node identities.")
+
+    @property
+    def item(self):
+        return {"role": self.role.value, "requestId": self.request, "node": self.node, "updated": self.updated}
+
+
+def lifecycle(stage: PipelineStage) -> CandidateLifecycle:
+    return {
+        PipelineStage.QUEUED: CandidateLifecycle.PENDING,
+        PipelineStage.PLANNING: CandidateLifecycle.CONSTRUCTING,
+        PipelineStage.BUILDING: CandidateLifecycle.CONSTRUCTING,
+        PipelineStage.GENERATING: CandidateLifecycle.CONSTRUCTING,
+        PipelineStage.SCREENING: CandidateLifecycle.ADMISSION,
+        PipelineStage.SCREENED: CandidateLifecycle.ADMISSION,
+        PipelineStage.PREFLIGHT: CandidateLifecycle.ADMISSION,
+        PipelineStage.READY: CandidateLifecycle.READY,
+        PipelineStage.GATING: CandidateLifecycle.EVALUATING,
+        PipelineStage.SIMULATING: CandidateLifecycle.EVALUATING,
+        PipelineStage.PAUSED: CandidateLifecycle.INTERRUPTED,
+        PipelineStage.USER_PARENT: CandidateLifecycle.UNMEASURED_PARENT,
+        PipelineStage.COMPLETE: CandidateLifecycle.COMPLETE,
+        PipelineStage.REJECTED: CandidateLifecycle.REJECTED,
+        PipelineStage.FAILED: CandidateLifecycle.FAILED,
+        PipelineStage.INTERRUPTED: CandidateLifecycle.INTERRUPTED,
+        PipelineStage.DUPLICATE: CandidateLifecycle.DUPLICATE,
+        PipelineStage.CARRIED_FORWARD: CandidateLifecycle.CARRIED_FORWARD,
+    }[stage]
+
+
+def parse_stage(status):
+    aliases = {name: PipelineStage.REJECTED for name in (
+        "generation-rejected", "construction-rejected", "screening-rejected",
+        "compatibility-rejected", "mass-layout-rejected", "evaluation-envelope-rejected",
+        "simulation-rejected")}
+    aliases.update({name: PipelineStage.INTERRUPTED for name in (
+        "construction-interrupted", "simulation-interrupted")})
+    aliases["evaluated"] = PipelineStage.COMPLETE
+    try:
+        return aliases[status] if status in aliases else PipelineStage(status)
+    except ValueError as error:
+        raise AdapterError(f"Unknown pipeline lifecycle state: {status}.") from error
+
+
+def activities(item, stage, running):
+    work = {
+        PipelineStage.PLANNING: ActivityKind.CONSTRUCTION,
+        PipelineStage.BUILDING: ActivityKind.CONSTRUCTION,
+        PipelineStage.GENERATING: ActivityKind.CONSTRUCTION,
+        PipelineStage.SCREENING: ActivityKind.SCREENING,
+        PipelineStage.PREFLIGHT: ActivityKind.SCREENING,
+        PipelineStage.GATING: ActivityKind.PREFIX,
+        PipelineStage.SIMULATING: ActivityKind.SIMULATION,
+    }
+    result = []
+    if stage in work:
+        result.append(PipelineActivity(work[stage], ActivityStatus.RUNNING if running else ActivityStatus.PAUSED))
+    for kind, status, error in (
+        (ActivityKind.PREVIEW, item.get("previewStatus"), item.get("previewError")),
+        (ActivityKind.ANIMATION, (item.get("animation") or {}).get("status"),
+         (item.get("animation") or {}).get("error")),
+    ):
+        if status is not None:
+            try:
+                state = ActivityStatus.RUNNING if status == "rendering" else ActivityStatus(status)
+            except ValueError as error:
+                raise AdapterError(f"Unknown {kind.value} activity state: {status}.") from error
+            result.append(PipelineActivity(kind, state, error))
+    return tuple(result)
+
+
+def geometry_provenance(item):
+    live = (item.get("construction") or {}).get("live") or {}
+    inspection = live.get("inspection")
+    previous = live.get("previousInspection")
+    checkpoint = None
+    if inspection is not None or previous is not None:
+        current = inspection is not None
+        node = live.get("node") if current else previous.get("node")
+        kind = GeometryRole.CURRENT_PROOF if current else GeometryRole.RETAINED_PROOF
+        selected = inspection if current else previous["inspection"]
+        if selected.get("goal") == "conflict-reduction":
+            kind = GeometryRole.COUNTERFACTUAL
+        if not node or not live.get("requestId"):
+            kind = GeometryRole.UNBOUND
+        checkpoint = GeometryCheckpoint(
+            kind, live.get("requestId"), node,
+            live.get("inspectionUpdated") if current else previous.get("updated")).item
+    return {
+        "preview": {"role": "parent" if item.get("parentPreview") else "saved-candidate",
+                    "design": item.get("design")},
+        "checkpoint": checkpoint,
+        "admissionEvidence": False,
+    }
+
+
 @dataclass(frozen=True)
 class PipelineEntry:
     key: str
     stage: PipelineStage
     details: dict
+    lifecycle: CandidateLifecycle
+    activities: tuple[PipelineActivity, ...]
 
     def __post_init__(self):
         if not isinstance(self.stage, PipelineStage):
@@ -62,24 +220,17 @@ class PipelineEntry:
 
     @property
     def item(self):
-        return {**self.details, "key": self.key, "stage": self.stage.value}
+        return {**self.details, "key": self.key, "stage": self.stage.value,
+                "lifecycle": self.lifecycle.value, "activities": [activity.item for activity in self.activities]}
 
     @classmethod
-    def from_item(cls, item):
+    def from_item(cls, item, *, running=True):
         status = item["stage"]
-        aliases = {name: PipelineStage.REJECTED for name in (
-            "generation-rejected", "construction-rejected", "screening-rejected",
-            "compatibility-rejected", "mass-layout-rejected", "evaluation-envelope-rejected",
-            "simulation-rejected")}
-        aliases.update({name: PipelineStage.INTERRUPTED for name in (
-            "construction-interrupted", "simulation-interrupted")})
-        aliases["evaluated"] = PipelineStage.COMPLETE
-        try:
-            stage = aliases[status] if status in aliases else PipelineStage(status)
-        except ValueError as error:
-            raise AdapterError(f"Unknown pipeline lifecycle state: {status}.") from error
+        stage = parse_stage(status)
+        recorded = parse_stage(item.get("recordedStage", status))
         details = {key: value for key, value in item.items() if key not in ("key", "stage")}
-        return cls(item["key"], stage, {**details, "status": status})
+        return cls(item["key"], stage, {**details, "status": status, "geometry": geometry_provenance(item)},
+                   lifecycle(recorded), activities(item, recorded, running))
 
 
 def construction_progress(directory, proposal, summary):
@@ -318,7 +469,7 @@ def qualified_walkers(db, directory, *, prefix="", version=None):
         if not is_qualified(result):
             continue
         video = directory / "designs" / row["design"] / "render/walker-v2-anchored.mp4"
-        items.append({
+        item = {
             "key": f"qualified-{version or 'local'}-{row['birth']}", "birth": row["birth"],
             "trial": row["trial"], "design": row["design"], "category": row["category"],
             "stage": "qualified", "history": f"history/{row['birth']:04d}.html",
@@ -331,7 +482,11 @@ def qualified_walkers(db, directory, *, prefix="", version=None):
             "video": relative(video, directory / "index.html") if video.is_file() else None,
             "animation": {"status": row["animation_status"], "error": row["animation_error"]}
                          if row["animation_status"] is not None else None,
-        })
+        }
+        item.update(lifecycle=CandidateLifecycle.COMPLETE.value,
+                    activities=[activity.item for activity in activities(item, PipelineStage.COMPLETE, False)],
+                    geometry=geometry_provenance(item))
+        items.append(item)
     return items
 
 
@@ -351,6 +506,9 @@ def compact_walker(item, names):
         "qualification": item.get("qualification"),
         "contributions": item.get("contributions", []),
         "animation": item.get("animation"),
+        "lifecycle": item.get("lifecycle"),
+        "activities": item.get("activities", []),
+        "geometry": item.get("geometry"),
     }
 
 
@@ -395,7 +553,7 @@ def _snapshot(db, directory, *, running, tracked, limit):
     entries = {}
 
     def add(item):
-        entry = PipelineEntry.from_item(item)
+        entry = PipelineEntry.from_item(item, running=running)
         if entry.key in entries:
             raise AdapterError(f"Duplicate pipeline identity: {entry.key}.")
         entries[entry.key] = entry
@@ -437,8 +595,10 @@ def _snapshot(db, directory, *, running, tracked, limit):
             stage = "gating" if row["gate_status"] == "running" else row["gate_status"]
         elif row["status"] != "generated":
             stage = row["status"]
-        elif stage in ("screening", "screened", "preflight", "ready") and not running:
-            stage = "paused"
+        recorded_stage = stage
+        if row["status"] == "generated" and row["trial_status"] is None and row["gate_status"] is None:
+            if stage in ("screening", "screened", "preflight", "ready") and not running:
+                stage = "paused"
         detail = row["pipeline_detail"] if stage == row["pipeline_stage"] else {
             "simulating": "Simulation running.",
             "gating": "Cheap prefix running; no full-simulation slot reserved.",
@@ -448,6 +608,7 @@ def _snapshot(db, directory, *, running, tracked, limit):
         item = {
             "key": f"birth-{row['id']}", "birth": row["id"], "design": row["design"],
             "category": row["category"], "stage": stage, "trial": row["trial"],
+            "recordedStage": recorded_stage,
             "pid": row["pid"], "log": row["log"],
             "detail": row["trial_error"] or row["gate_error"] or row["error"] or detail or "",
             "gateAttempt": row["gate_attempt"],
@@ -501,12 +662,14 @@ def _snapshot(db, directory, *, running, tracked, limit):
         if row["status"] != "running" and summary.get("generated"):
             continue
         progress = proposals[row["id"]][1]
-        stage = (progress["events"][-1]["stage"] if progress["tracked"] else "generating") if running else "paused"
+        recorded_stage = progress["events"][-1]["stage"] if progress["tracked"] else "generating"
+        stage = recorded_stage if running else "paused"
         if row["status"] != "running":
-            stage = row["status"]
+            stage = recorded_stage = row["status"]
         item = {
             "key": f"proposal-{row['id']}", "proposal": row["id"], "birth": row["parent"],
             "design": row["design"], "category": row["category"], "stage": stage,
+            "recordedStage": recorded_stage,
             "detail": row["error"] or (progress["events"][-1]["detail"] if progress["tracked"]
                                       else summary.get("operation", "Selecting and realizing a mutation.")),
             "visuals": visuals(directory, row["design"]), "parentPreview": True,
@@ -528,7 +691,7 @@ def _snapshot(db, directory, *, running, tracked, limit):
                          if entry.item["birth"] == birth and not entry.item.get("proposal"))
             linked = owner.details.get("contributions", [])
             if task not in linked:
-                entries[owner.key] = PipelineEntry(owner.key, owner.stage, {
+                entries[owner.key] = replace(owner, details={
                     **owner.details, "contributions": [*linked, task],
                     "name": owner.details.get("name") or admission["label"],
                 })

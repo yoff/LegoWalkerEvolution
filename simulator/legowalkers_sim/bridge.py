@@ -21,18 +21,11 @@ from lego_technic_sim.physics.unit_builder import (
 )
 
 from .schema import MANIFEST_SCHEMA, MAX_FEET
+from .errors import AdapterError
 
 SIMULATOR_REVISION = "1b70ff4b6c567b3c8541d5ef8ff4c56b4be24a5b"
 LDU_TO_METERS = 0.0004
 MOTION_GRAMMARS = ("technic-motion-v1", "technic-motion-v2", "technic-motion-v3")
-
-
-class AdapterError(ValueError):
-    def __init__(self, message, *, construction_connectivity=None, repair_hints=None, joint_preservation=None):
-        self.construction_connectivity = construction_connectivity
-        self.joint_preservation = joint_preservation
-        self.repair_hints = repair_hints
-        super().__init__(message)
 
 
 class ConstructionConnectivityError(AdapterError):

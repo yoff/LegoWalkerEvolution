@@ -3,7 +3,6 @@ import ast
 import json
 from pathlib import Path
 import shutil
-import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +17,7 @@ from legowalkers_sim.observations import PHYSICS_SOURCES, evaluation_signature, 
 from test_evolution import protocol, result
 from test_native_discovery import Proposals, mock_constructor
 from test_native_episode import native_fixture
+from test_scientific_identity import scientific_protocol, ROOT as SCIENTIFIC_ROOT
 
 
 def physics_protocol():
@@ -39,7 +39,7 @@ def measured_compatibility(library, manifest):
             "partsDependencySha256": library_fingerprint(library, [part["part"] for part in manifest["parts"]])}
 
 
-def measured_founder(tmp_path, *, base=None):
+def measured_founder(tmp_path, *, base=None, simulation_gate=None, part_proof=True):
     source, data = native_fixture(tmp_path)
     archive = Archive(tmp_path / "old-archive")
     archive.initialize(native_episode.native_protocol(physics_protocol() if base is None else base, source), 1, 42, False)
@@ -48,6 +48,10 @@ def measured_founder(tmp_path, *, base=None):
     trial = archive.reserve(birth)
     measured = result(qualified=True)
     measured["compatibility"] = measured_compatibility(tmp_path, data)
+    if simulation_gate is not None:
+        measured["simulationGate"] = simulation_gate
+    if not part_proof:
+        del measured["compatibility"]["partsDependencySha256"]
     archive.finish(trial, measured)
     write_json(archive.directory / "evaluations/0001/result.json", measured)
     directory = archive.directory
@@ -92,6 +96,95 @@ def test_named_qualification_kernel_requires_its_fingerprint_and_cannot_reuse_di
         **current, "qualification": {**current["qualification"], "policyVersion": "different"}})
     with pytest.raises(AdapterError, match="physics implementation fingerprints"):
         evaluation_signature({**current, "sourceSha256": old["sourceSha256"]})
+
+
+def test_legacy_scientific_signature_remains_frozen_even_with_new_dependency_fingerprints():
+    legacy = {
+        "simulatorRevision": "pinned", "versions": {"mujoco": "3.2.7"},
+        "evaluation": {"duration": 20}, "payloadProfile": {"mass": 1},
+        "qualification": {"feet": "designated"}, "controller": "fixed",
+        "sourceSha256": {f"simulator/legowalkers_sim/{name}": name for name in PHYSICS_SOURCES},
+    }
+    expected = "8930ec1cb0ad4db2c1fc01a2fd899bfa197fd5896309c4fe8ce064b7e241be08"
+    assert evaluation_signature(legacy) == expected
+    legacy["sourceSha256"]["simulator/legowalkers_sim/joint_tree.py"] = "changed"
+    assert evaluation_signature(legacy) == expected
+
+
+@pytest.mark.parametrize("target_mode", ["workspace", "frozen"])
+@pytest.mark.parametrize("damage", ["none", "source-changed", "target-changed",
+                                   "source-missing", "target-missing"])
+def test_explicit_science_verifies_entire_snapshots_even_for_equal_signatures(
+        tmp_path, monkeypatch, target_mode, damage):
+    original, target = scientific_protocol(), scientific_protocol()
+    source, target_archive = tmp_path / "source", tmp_path / "target"
+    target_root = target_archive / "protocol-source" if target_mode == "frozen" else target_archive
+    for root in (source / "protocol-source", target_root):
+        for name in original["scientificCompatibility"]["sources"]:
+            destination = root / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SCIENTIFIC_ROOT / name, destination)
+    damaged_root = source / "protocol-source" if damage.startswith("source") else target_root
+    path = damaged_root / "simulator/legowalkers_sim/joint_tree.py"
+    if damage.endswith("changed"):
+        path.write_text(path.read_text() + "\n# changed frozen physics\n")
+    elif damage.endswith("missing"):
+        path.unlink()
+    monkeypatch.setattr(observations, "ROOT", target_root)
+    options = {"target_source": target_archive if target_mode == "frozen" else None}
+    if damage == "none":
+        assert observations.compatible_evaluation(original, target, source, **options)
+    else:
+        with pytest.raises(AdapterError, match="[Ss]cientific-source snapshot"):
+            observations.compatible_evaluation(original, target, source, **options)
+
+
+def test_explicit_science_never_promotes_legacy_evidence_or_uses_ast_equivalence(tmp_path):
+    original, target = scientific_protocol(), scientific_protocol()
+    legacy = {key: value for key, value in original.items() if key != "scientificCompatibility"}
+    assert not observations.compatible_evaluation(legacy, target, tmp_path)
+    assert not observations.compatible_evaluation(original, legacy, tmp_path)
+    assert evaluation_signature(original) != evaluation_signature(legacy)
+    target["scientificCompatibility"]["sources"].pop()
+    with pytest.raises(AdapterError, match="compatibility manifest"):
+        evaluation_signature(target)
+
+
+def test_explicit_science_rejects_changed_code_even_when_only_comments_differ(tmp_path, monkeypatch):
+    original, target = scientific_protocol(), scientific_protocol()
+    source = tmp_path / "source"
+    target_root = tmp_path / "target"
+    for root in (source / "protocol-source", target_root):
+        for name in original["scientificCompatibility"]["sources"]:
+            destination = root / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SCIENTIFIC_ROOT / name, destination)
+    name = "simulator/legowalkers_sim/evaluation.py"
+    path = target_root / name
+    path.write_text(path.read_text() + "\n# even source-equivalent edits need a new identity\n")
+    target["sourceSha256"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(observations, "ROOT", target_root)
+    assert not observations.compatible_evaluation(original, target, source)
+
+
+def test_new_protocol_registration_freezes_the_scientific_contract(tmp_path, monkeypatch):
+    from legowalkers_sim import evolution
+    from legowalkers_sim.motion_carry import POLICY
+    from legowalkers_sim.scientific_identity import scientific_contract, verify_scientific_sources
+
+    for name in ("LegoWalkers.Cli.dll", "LegoWalkers.Core.dll", "z3"):
+        path = tmp_path / name
+        path.write_bytes(b"fixture")
+        if name == "z3":
+            path.chmod(0o755)
+    generator = SimpleNamespace(command=["dotnet", str(tmp_path / "LegoWalkers.Cli.dll")],
+                                invoke=lambda command: json.dumps(POLICY)
+                                if command == "construction-policy" else "3001.dat")
+    monkeypatch.setattr(evolution, "library_fingerprint", lambda *args: "fixture")
+    definition = evolution.protocol_definition(generator, tmp_path, EvaluationOptions(), {})
+    assert definition["scientificCompatibility"] == scientific_contract()
+    verify_scientific_sources(definition, SCIENTIFIC_ROOT)
+    assert evaluation_signature(definition)
 
 
 def test_floor_contact_settings_and_timestep_have_distinct_evaluation_identities():
@@ -254,7 +347,9 @@ def evaluate(output, options):
     name = "simulator/legowalkers_sim/evaluation.py"
     old_protocol = physics_protocol()
     old_protocol["sourceSha256"][name] = hashlib.sha256(legacy.encode()).hexdigest()
-    source, old = measured_founder(tmp_path, base=old_protocol)
+    source, old = measured_founder(
+        tmp_path, base=old_protocol,
+        simulation_gate={"status": "rejected"} if change == "partial" else None)
     snapshot = old / "protocol-source" / name
     snapshot.parent.mkdir(parents=True)
     snapshot.write_text(legacy + ("\n# changed after freezing\n" if change == "snapshot" else ""))
@@ -266,12 +361,6 @@ def evaluate(output, options):
     target = {**old_protocol,
               "evaluation": {**old_protocol["evaluation"], "short_gate": 2},
               "sourceSha256": {**old_protocol["sourceSha256"], name: hashlib.sha256(gated.encode()).hexdigest()}}
-    if change == "partial":
-        measured = json.loads((old / "evaluations/0001/result.json").read_text())
-        measured["simulationGate"] = {"status": "rejected"}
-        write_json(old / "evaluations/0001/result.json", measured)
-        with sqlite3.connect(old / "archive.sqlite3") as db:
-            db.execute("UPDATE evaluations SET result=?", (json.dumps(measured),))
     before = (old / "evaluations/0001/result.json").read_bytes()
     archive = Archive(tmp_path / "gated-archive")
     archive.initialize(native_episode.native_protocol(target, source, discover=True, reuse_archives=[old]), 0, 42, False)
@@ -340,7 +429,7 @@ def test_unused_catalogue_extension_reuses_the_original_score_with_used_part_pro
 
 @pytest.mark.parametrize("change", ["part", "subpart", "missing-proof", "missing-file"])
 def test_used_part_dependencies_must_match_even_when_catalogue_fingerprint_is_unchanged(tmp_path, change):
-    source, old = measured_founder(tmp_path)
+    source, old = measured_founder(tmp_path, part_proof=change != "missing-proof")
     if change in ("part", "missing-file"):
         manifest = load_manifest(source / "candidate-0/manifest.json")
         path = tmp_path / "parts" / manifest["parts"][0]["part"]
@@ -350,13 +439,6 @@ def test_used_part_dependencies_must_match_even_when_catalogue_fingerprint_is_un
             path.unlink()
     elif change == "subpart":
         (tmp_path / "p/observation-primitive.dat").write_text("0 changed recursive dependency\n")
-    else:
-        path = old / "evaluations/0001/result.json"
-        measured = json.loads(path.read_text())
-        del measured["compatibility"]["partsDependencySha256"]
-        write_json(path, measured)
-        with sqlite3.connect(old / "archive.sqlite3") as db:
-            db.execute("UPDATE evaluations SET result=?", (json.dumps(measured),))
     archive = Archive(tmp_path / "new-archive")
     archive.initialize(native_episode.native_protocol(physics_protocol(), source, discover=True, reuse_archives=[old]), 0, 42, False)
     try:

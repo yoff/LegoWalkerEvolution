@@ -235,7 +235,7 @@
         return value;
     }
 
-    function constructionLive(card, trace, prefix, stage) {
+    function constructionLive(card, trace, prefix, stage, checkpoint) {
         const live = trace.live;
         const active = live.workerRunning && live.status === "searching" && ["planning", "building"].includes(stage);
         const section = document.createElement("section");
@@ -288,11 +288,14 @@
         if (inspection) {
             const provenance = document.createElement("p");
             provenance.dataset.liveKey = "construction-geometry-source";
-            if (!live.inspection) {
-                provenance.textContent = `Last geometry checkpoint · proof ${live.previousInspection.node.slice(0,12)} · ${live.previousInspection.updated}. Previous proof geometry—not the current term.`;
-            } else {
-                provenance.textContent = `Geometry checkpoint during ${active ? "current" : "saved"} proof expansion${live.node ? ` · proof ${live.node.slice(0,12)}` : ""}${live.inspectionUpdated ? ` · ${live.inspectionUpdated}` : ""}.${inspection.goal === "conflict-reduction" ? " Counterfactual axle check—not committed geometry." : ""}`;
-            }
+            if (checkpoint?.role === "retained-proof")
+                provenance.textContent = `Last geometry checkpoint · proof ${checkpoint.node.slice(0,12)} · ${checkpoint.updated}. Previous proof geometry—not the current term.`;
+            else if (checkpoint?.role === "current-proof")
+                provenance.textContent = `Geometry checkpoint during ${active ? "current" : "saved"} proof expansion · proof ${checkpoint.node.slice(0,12)}${checkpoint.updated ? ` · ${checkpoint.updated}` : ""}.`;
+            else if (checkpoint?.role === "counterfactual")
+                provenance.textContent = `Counterfactual axle check · proof ${checkpoint.node.slice(0,12)}. Not committed geometry or admission evidence.`;
+            else
+                provenance.textContent = "Saved geometry without projected proof provenance—not asserted to be the current term.";
             section.append(provenance);
             const counters = document.createElement("p");
             counters.textContent = `${inspection.goal} · ${inspection.rule}. At this checkpoint: ${inspection.checked} placement checks, ${inspection.rejected} rejected, ${inspection.cacheHits} route-cache hits.`;
@@ -417,6 +420,10 @@
             const note = document.createElement("p");
             note.textContent = "Parent shown below; the child has not been realized yet.";
             card.append(note);
+        } else if (["constructing", "admission"].includes(item.lifecycle)) {
+            const note = document.createElement("p");
+            note.textContent = "Saved candidate preview below—not the current construction term or admission evidence.";
+            card.append(note);
         }
         const visuals = document.createElement("div");
         visuals.className = "pipeline-visuals";
@@ -462,14 +469,14 @@
             if (item.construction.live) {
                 const live = item.construction.live;
                 if (live.workerRunning && live.status === "searching" && ["planning", "building"].includes(item.stage)) {
-                    constructionLive(card, item.construction, prefix, item.stage);
+                    constructionLive(card, item.construction, prefix, item.stage, item.geometry?.checkpoint);
                 } else {
                     const history = document.createElement("details");
                     history.dataset.liveKey = "construction-history";
                     const title = document.createElement("summary");
                     title.textContent = "Construction history (saved snapshot)";
                     history.append(title);
-                    constructionLive(history, item.construction, prefix, item.stage);
+                    constructionLive(history, item.construction, prefix, item.stage, item.geometry?.checkpoint);
                     card.append(history);
                 }
             }

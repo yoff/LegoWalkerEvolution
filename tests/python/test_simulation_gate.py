@@ -6,6 +6,7 @@ import json
 import math
 import multiprocessing
 import os
+import sqlite3
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
@@ -390,6 +391,142 @@ def replacement_protocol():
     value["execution"] = {"simulationGateAccounting": {
         "version": "prefix-before-trial-v1", "maxAttemptsPerFullSimulation": 3}}
     return value
+
+
+def test_promotion_and_completion_are_atomic_and_a_pending_gate_owns_its_slot(tmp_path):
+    archive = Archive(tmp_path)
+    archive.initialize(replacement_protocol(), 1, 42, False)
+    try:
+        with TrialPool(archive, 1, rejected_or_complete) as pool:
+            birth = archive.record_birth(genome(), None, "test", [], "generated")[0]
+            other = archive.record_birth(genome(), None, "test", [], "generated")[0]
+            attempt = archive.start_attempt(birth, pool.round)
+            with pytest.raises(AdapterError, match="budget exhausted"):
+                archive.reserve(other)
+            with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+                with archive.db:
+                    archive.db.execute("""
+                        INSERT INTO simulation_attempts(birth,round,slot,status,started)
+                        VALUES (?,?,1,'running','now')
+                    """, (other, pool.round))
+            with pytest.raises(AdapterError, match="Only a running cheap attempt"):
+                archive.reserve(other, attempt=attempt)
+            assert archive.counts() == {}
+            trial = archive.reserve(birth, attempt=attempt)
+            archive.db.executescript("""
+                CREATE TRIGGER reject_attempt_completion BEFORE UPDATE ON simulation_attempts
+                WHEN NEW.status='complete'
+                BEGIN SELECT RAISE(ABORT, 'injected accounting failure'); END;
+            """)
+            with pytest.raises(sqlite3.IntegrityError, match="injected accounting failure"):
+                archive.finish(trial, result())
+            assert archive.counts() == {"running": 1}
+            assert archive.db.execute("SELECT status FROM simulation_attempts").fetchone()[0] == "promoted"
+            archive.db.execute("DROP TRIGGER reject_attempt_completion")
+            archive.finish(trial, result())
+            assert archive.counts() == {"complete": 1}
+            assert archive.db.execute("SELECT status FROM simulation_attempts").fetchone()[0] == "complete"
+    finally:
+        archive.db.close()
+
+
+def test_unpromoted_attempts_cannot_complete_or_promote_after_interruption(tmp_path):
+    archive = Archive(tmp_path)
+    archive.initialize(replacement_protocol(), 1, 42, False)
+    try:
+        with TrialPool(archive, 1, rejected_or_complete) as pool:
+            birth = archive.record_birth(genome(), None, "test", [], "generated")[0]
+            attempt = archive.start_attempt(birth, pool.round)
+            with pytest.raises(AdapterError):
+                archive.finish_attempt(attempt, None, "complete")
+            archive.finish_attempt(attempt, "pause", "interrupted")
+            with pytest.raises(AdapterError, match="Only a running cheap attempt"):
+                archive.reserve(birth, attempt=attempt)
+            with pytest.raises(sqlite3.IntegrityError, match="Illegal cheap attempt transition"):
+                with archive.db:
+                    archive.db.execute("UPDATE simulation_attempts SET status='running' WHERE id=?", (attempt,))
+            assert archive.counts() == {}
+    finally:
+        archive.db.close()
+
+
+@pytest.mark.parametrize("status", ["complete", "failed", "rejected"])
+@pytest.mark.parametrize("column,replacement", [
+    ("error", "replacement error"), ("completed", "replacement time"), ("status", "running"),
+])
+def test_database_terminal_attempt_outcomes_are_immutable(tmp_path, status, column, replacement):
+    archive = Archive(tmp_path)
+    archive.initialize(replacement_protocol(), 1, 42, False)
+    try:
+        with TrialPool(archive, 1, rejected_or_complete) as pool:
+            birth = archive.record_birth(genome(), None, "test", [], "generated")[0]
+            attempt = archive.start_attempt(birth, pool.round)
+            if status == "complete":
+                archive.finish(archive.reserve(birth, attempt=attempt), result())
+            else:
+                archive.finish_attempt(attempt, "original error", status)
+            before = tuple(archive.db.execute("SELECT * FROM simulation_attempts WHERE id=?", (attempt,)).fetchone())
+            with pytest.raises(sqlite3.IntegrityError, match="terminal outcomes are immutable"):
+                with archive.db:
+                    archive.db.execute(
+                        f"UPDATE simulation_attempts SET {column}=? WHERE id=?", (replacement, attempt))
+            assert tuple(archive.db.execute(
+                "SELECT * FROM simulation_attempts WHERE id=?", (attempt,)).fetchone()) == before
+    finally:
+        archive.db.close()
+
+
+def test_legacy_split_interruption_is_reconciled_without_changing_protocol_or_reservation(tmp_path):
+    archive = Archive(tmp_path)
+    archive.initialize(replacement_protocol(), 1, 42, False)
+    try:
+        original_protocol = tuple(archive.db.execute("SELECT * FROM protocols").fetchone())
+        with TrialPool(archive, 1, rejected_or_complete) as pool:
+            birth = archive.record_birth(genome(), None, "test", [], "generated")[0]
+            attempt = archive.start_attempt(birth, pool.round)
+            trial = archive.reserve(birth, attempt=attempt)
+            with archive.db:
+                archive.db.execute("""
+                    UPDATE evaluations SET status='interrupted',error='legacy split write',completed='now' WHERE id=?
+                """, (trial,))
+            assert archive.db.execute("SELECT status FROM simulation_attempts").fetchone()[0] == "promoted"
+            archive.recover()
+            assert archive.db.execute("SELECT status FROM simulation_attempts").fetchone()[0] == "interrupted"
+            archive.restart_trial(trial, birth)
+            archive.finish(trial, result())
+            assert archive.counts() == {"complete": 1}
+            assert tuple(archive.db.execute("SELECT * FROM protocols").fetchone()) == original_protocol
+            assert tuple(archive.db.execute("SELECT id,trial,status FROM simulation_attempts").fetchone()) == (
+                attempt, trial, "complete")
+    finally:
+        archive.db.close()
+
+
+def test_inline_promoted_result_survives_interruption_without_a_false_live_worker(tmp_path):
+    archive = Archive(tmp_path)
+    archive.initialize(replacement_protocol(), 1, 42, False)
+    try:
+        birth, design = archive.record_birth(genome(), None, "test", [], "generated")
+        measured = result()
+        measured["compatibility"] = {"ldrawSha256": "fixture-proof"}
+        write_json(tmp_path / "designs" / design / "candidate/manifest.json",
+                   {"ldrawSha256": "fixture-proof"})
+
+        def interrupted(checked, output, settings, *, on_gate_passed):
+            on_gate_passed()
+            write_json(output / "result.json", measured)
+            raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            with TrialPool(archive, 1, interrupted) as pool:
+                pool.submit(birth, SimpleNamespace(), options())
+        assert archive.counts() == {"interrupted": 1}
+        archive.recover()
+        assert archive.counts() == {"complete": 1}
+        assert archive.db.execute("SELECT status FROM simulation_attempts").fetchone()[0] == "complete"
+        assert archive.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == 0
+    finally:
+        archive.db.close()
 
 
 @pytest.mark.parametrize("workers", [1, 2])

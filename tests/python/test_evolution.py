@@ -2,7 +2,9 @@ import hashlib
 import json
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 
 import numpy as np
@@ -89,6 +91,122 @@ def test_finalized_outcomes_cannot_be_overwritten(archive):
     with pytest.raises(AdapterError, match="immutable"):
         archive.finish(trial, result(qualified=True))
     assert not json.loads(archive.outcomes()[0]["result"])["metrics"]["eligibleForRanking"]
+
+
+@pytest.mark.parametrize("status,measured,error", [
+    ("running", None, None), ("unknown", None, None), ("complete", None, None),
+    ("complete", {}, "contradiction"), ("failed", {}, "failure"),
+    ("interrupted", None, None),
+])
+def test_invalid_trial_outcomes_leave_reservation_unchanged(archive, status, measured, error):
+    birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
+    trial = archive.reserve(birth)
+    before = tuple(archive.db.execute("SELECT * FROM evaluations").fetchone())
+    with pytest.raises(AdapterError):
+        archive.finish(trial, measured, error=error, status=status)
+    assert tuple(archive.db.execute("SELECT * FROM evaluations").fetchone()) == before
+
+
+def test_database_rejects_reopening_terminal_trials_or_rebinding_protocol(archive):
+    birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
+    trial = archive.reserve(birth)
+    archive.finish(trial, result())
+    with pytest.raises(sqlite3.IntegrityError, match="Illegal trial transition"):
+        with archive.db:
+            archive.db.execute("UPDATE evaluations SET status='running',result=NULL,completed=NULL WHERE id=?", (trial,))
+    with pytest.raises(sqlite3.IntegrityError, match="binding is immutable"):
+        with archive.db:
+            archive.db.execute("UPDATE evaluations SET birth=birth WHERE id=?", (trial,))
+    assert archive.counts() == {"complete": 1}
+
+
+@pytest.mark.parametrize("status", ["complete", "failed", "rejected"])
+@pytest.mark.parametrize("column,replacement", [
+    ("result", "{}"), ("error", "replacement error"),
+    ("completed", "replacement time"), ("status", "running"),
+])
+def test_database_terminal_trial_outcomes_are_immutable(archive, status, column, replacement):
+    birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
+    trial = archive.reserve(birth)
+    archive.finish(trial, result() if status == "complete" else None,
+                   error=None if status == "complete" else "original error", status=status)
+    before = tuple(archive.db.execute("SELECT * FROM evaluations WHERE id=?", (trial,)).fetchone())
+    with pytest.raises(sqlite3.IntegrityError, match="terminal outcomes are immutable"):
+        with archive.db:
+            archive.db.execute(f"UPDATE evaluations SET {column}=? WHERE id=?", (replacement, trial))
+    assert tuple(archive.db.execute("SELECT * FROM evaluations WHERE id=?", (trial,)).fetchone()) == before
+
+
+def test_retry_rotates_ownership_and_rejects_stale_results_across_connections(archive):
+    birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
+    trial = archive.reserve(birth)
+    stale = archive.work_claim("trial", trial)
+    archive.finish(trial, error="pause", status="interrupted")
+    other = Archive(archive.directory)
+    try:
+        assert other.restart_trial(trial, birth) == trial
+        with pytest.raises(AdapterError, match="ownership claim"):
+            archive.finish(trial, result(), claim=stale)
+        assert archive.counts() == {"running": 1}
+        other.finish(trial, result())
+        assert archive.counts() == {"complete": 1}
+        assert archive.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == 1
+    finally:
+        other.db.close()
+
+
+def test_recovery_cannot_take_a_live_coordinator_reservation_before_worker_registration(archive):
+    birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
+    trial = archive.reserve(birth, coordinator_pid=os.getpid())
+    other = Archive(archive.directory)
+    try:
+        with pytest.raises(AdapterError, match="coordinator.*still running"):
+            other.recover()
+        assert archive.counts() == {"running": 1}
+        archive.finish(trial, result())
+    finally:
+        other.db.close()
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_competing_connections_cannot_double_reserve_or_restart_a_slot(archive, retry):
+    births = [archive.record_birth(genome(), None, "founder", [], "generated")[0] for _ in range(2)]
+    with archive.db:
+        archive.db.execute("UPDATE run SET budget=1")
+    trial = archive.reserve(births[0]) if retry else None
+    if retry:
+        archive.finish(trial, error="pause", status="interrupted")
+    barrier = Barrier(2)
+
+    def contend(birth):
+        contender = Archive(archive.directory)
+        try:
+            barrier.wait(timeout=10)
+            try:
+                return contender.restart_trial(trial, births[0]) if retry else contender.reserve(birth)
+            except AdapterError:
+                return None
+        finally:
+            contender.db.close()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        claimed = list(workers.map(contend, births))
+    assert sum(value is not None for value in claimed) == 1
+    assert archive.counts() == {"running": 1}
+    assert archive.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == int(retry)
+
+
+def test_nested_trial_finish_does_not_commit_its_callers_transaction(archive):
+    from legowalkers_sim.trial_accounting import atomic
+
+    birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
+    trial = archive.reserve(birth)
+    with pytest.raises(RuntimeError, match="rollback"):
+        with atomic(archive.db):
+            archive.finish(trial, result())
+            raise RuntimeError("rollback")
+    assert archive.counts() == {"running": 1}
+    archive.finish(trial, result())
 
 
 def test_runtime_snapshot_keeps_hash_verified_sources_and_binaries(archive, tmp_path):

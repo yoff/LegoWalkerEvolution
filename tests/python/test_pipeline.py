@@ -630,6 +630,10 @@ def test_completed_cards_show_recorded_qualification_even_while_rendering(archiv
     assert item["qualification"] == {
         "qualified": qualified, "rejectionReasons": measured["metrics"]["rankingRejectionReasons"]}
     assert item["stage"] == "complete"
+    assert item["lifecycle"] == "complete"
+    assert all(activity["kind"] in ("assembly-preview", "animation") for activity in item["activities"])
+    animation = next((activity for activity in item["activities"] if activity["kind"] == "animation"), None)
+    assert (animation["status"] if animation else None) == ("running" if rendering == "rendering" else rendering)
     expected = {"status": rendering, "error": "Blender failed." if rendering == "failed" else None} if rendering else None
     assert item["animation"] == expected
     assert value["finished"]["walkers"][0]["animation"] == expected
@@ -662,6 +666,40 @@ def test_unfinished_and_failed_trials_do_not_claim_a_qualification_verdict(archi
     assert item["qualification"] is None and item["detail"] == "Simulation worker failed."
 
 
+@pytest.mark.parametrize("stage,expected", [("screening", "admission"), ("ready", "ready")])
+def test_pausing_changes_worker_activity_without_erasing_candidate_lifecycle(archive, stage, expected):
+    birth, _ = candidate(archive)
+    pipeline.record(archive, birth, stage)
+    before = list(archive.db.iterdump())
+    item, = snapshot(archive, running=False)["entries"]
+    assert item["stage"] == "paused"
+    assert item["lifecycle"] == expected
+    work = [activity for activity in item["activities"] if activity["kind"] == "screening"]
+    assert work == ([{"kind": "screening", "status": "paused", "error": None}] if stage == "screening" else [])
+    assert list(archive.db.iterdump()) == before
+
+
+@pytest.mark.parametrize("kind", ["current-proof", "retained-proof", "counterfactual", "unbound"])
+def test_geometry_projection_keeps_proof_authority_separate_from_saved_previews(kind):
+    inspection = {"goal": "conflict-reduction" if kind == "counterfactual" else "motor-layout"}
+    live = {"requestId": "a" * 64, "node": "b" * 64, "inspection": inspection}
+    if kind == "retained-proof":
+        live.update(inspection=None, previousInspection={
+            "node": "c" * 64, "updated": "now", "inspection": inspection})
+    elif kind == "unbound":
+        live.pop("node")
+    entry = pipeline.PipelineEntry.from_item({
+        "key": "proposal-1", "stage": "building", "design": "parent", "parentPreview": True,
+        "construction": {"live": live}})
+    geometry = entry.item["geometry"]
+    assert geometry["preview"] == {"role": "parent", "design": "parent"}
+    assert geometry["checkpoint"]["role"] == kind
+    assert geometry["checkpoint"]["node"] == ("c" * 64 if kind == "retained-proof" else
+                                             None if kind == "unbound" else "b" * 64)
+    assert geometry["admissionEvidence"] is False
+    assert entry.item["lifecycle"] == "constructing"
+
+
 @pytest.mark.parametrize("outcome", ["rejected", "failed"])
 def test_prefix_has_separate_stage_and_only_scientific_rejection_has_a_verdict(archive, outcome):
     from legowalkers_sim.bridge import write_json
@@ -690,13 +728,15 @@ def test_prefix_has_separate_stage_and_only_scientific_rejection_has_a_verdict(a
 
 
 
-def test_completed_trial_without_result_is_an_explicit_error(archive):
+def test_trial_without_result_cannot_be_published_as_complete(archive):
     from legowalkers_sim.bridge import AdapterError
 
     birth, _ = candidate(archive)
-    archive.finish(archive.reserve(birth))
-    with pytest.raises(AdapterError, match="Completed trial 1 has no recorded result"):
-        snapshot(archive)
+    trial = archive.reserve(birth)
+    with pytest.raises(AdapterError, match="completed trial requires a result"):
+        archive.finish(trial)
+    item, = snapshot(archive)["entries"]
+    assert item["lifecycle"] == "evaluating" and item["qualification"] is None
 
 
 def test_completed_card_uses_full_qualification_not_just_ranking_eligibility(archive):

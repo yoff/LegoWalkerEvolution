@@ -11,6 +11,8 @@ import traceback
 
 from .bridge import AdapterError, write_json
 from .simulation_gate import GateAttemptLimit, SimulationGateRejected
+from .trial_accounting import (AttemptState, WorkClaim, available_slots,
+                               atomic, ensure_attempt_constraints, require_claim)
 
 
 def ensure_attempt_schema(db):
@@ -25,6 +27,7 @@ def ensure_attempt_schema(db):
             trial INTEGER UNIQUE REFERENCES evaluations(id), status TEXT NOT NULL,
             pid INTEGER, log TEXT, error TEXT, started TEXT NOT NULL, completed TEXT);
     """)
+    ensure_attempt_constraints(db)
 
 
 def attempt_summary(db):
@@ -77,6 +80,7 @@ class Job:
     receiver: Connection | None
     log: Path
     attempt: int | None = None
+    claim: WorkClaim | None = None
 
 
 class TrialPool:
@@ -108,19 +112,7 @@ class TrialPool:
                     (budget, self.attempt_limit, now())).lastrowid
 
     def _slots(self):
-        budget = self.archive.db.execute("SELECT full_budget FROM simulation_gate_rounds WHERE id=?",
-                                         (self.round,)).fetchone()[0]
-        occupied = {row[0] for row in self.archive.db.execute("""
-            SELECT slot FROM simulation_attempts WHERE trial IS NOT NULL OR status='running'
-        """)}
-        occupied.update(row[0] for row in self.archive.db.execute("""
-            SELECT e.id FROM evaluations e WHERE NOT EXISTS(
-                SELECT 1 FROM simulation_attempts a WHERE a.trial=e.id)
-        """))
-        counts = dict(self.archive.db.execute(
-            "SELECT slot,COUNT(*) FROM simulation_attempts WHERE round=? GROUP BY slot", (self.round,)))
-        return [slot for slot in range(1, budget + 1)
-                if slot not in occupied and counts.get(slot, 0) < self.attempt_limit]
+        return available_slots(self.archive.db, self.round)
 
     @property
     def pending_gates(self):
@@ -164,14 +156,38 @@ class TrialPool:
                 with self.archive.db:
                     self.archive.db.execute("UPDATE simulation_gate_rounds SET status='interrupted' WHERE id=?", (self.round,))
 
-    def _finish(self, trial, birth, result=None, error=None, status="failed", *, attempt=None):
+    def _finish(self, trial, birth, result=None, error=None, status="failed", *, attempt=None, claim=None):
         from .gallery import publish
         from .evolution import render_representative
 
-        from .evolution import now
-        output = self.archive.directory / ("simulation-attempts" if attempt is not None else "evaluations") / f"{attempt if attempt is not None else trial:04d}"
         if trial is None and error is None:
             error = "Simulation returned without passing its gate and reserving a full-simulation slot."
+        with atomic(self.archive.db):
+            kind, identifier = ("trial", trial) if trial is not None else ("attempt", attempt)
+            claim = claim or self.archive.work_claim(kind, identifier)
+            require_claim(self.archive.db, claim, kind, identifier)
+            table = "evaluations" if trial is not None else "simulation_attempts"
+            row = self.archive.db.execute(f"SELECT status,birth FROM {table} WHERE id=?", (identifier,)).fetchone()
+            if row is None or row["status"] not in (AttemptState.RUNNING, AttemptState.PROMOTED) or row["birth"] != birth:
+                raise AdapterError("Only owned running simulation work can be finalized.")
+            if attempt is not None:
+                binding = self.archive.db.execute(
+                    "SELECT birth,trial FROM simulation_attempts WHERE id=?", (attempt,)).fetchone()
+                if binding is None or binding["birth"] != birth or binding["trial"] != trial:
+                    raise AdapterError("Simulation attempt and full-trial ownership disagree.")
+            self._record_finish(trial, birth, result, error, status, attempt=attempt, claim=claim)
+        publish(self.archive)
+        if self.blender is not None and error is None:
+            category = self.archive.db.execute(
+                "SELECT d.category FROM births b JOIN designs d ON d.id=b.design WHERE b.id=?", (birth,)
+            ).fetchone()[0]
+            representative = self.archive.best(category)
+            if representative is not None:
+                (self.renderer or render_representative)(self.archive, representative, self.blender)
+                publish(self.archive)
+
+    def _record_finish(self, trial, birth, result, error, status, *, attempt, claim):
+        output = self.archive.directory / ("simulation-attempts" if attempt is not None else "evaluations") / f"{attempt if attempt is not None else trial:04d}"
         if error is not None:
             name = "rejection.json" if status == "rejected" else "error.json"
             write_json(output / name, {"status": status, "error": error})
@@ -191,42 +207,25 @@ class TrialPool:
                 if log.exists():
                     destination = target.with_suffix(".log")
                     log.rename(destination)
-                    with self.archive.db:
-                        self.archive.db.execute("UPDATE trial_workers SET log=? WHERE trial=?",
-                                                (str(destination.relative_to(self.archive.directory)), trial))
-                        self.archive.db.execute("UPDATE simulation_attempts SET log=? WHERE id=?",
-                                                (str(destination.relative_to(self.archive.directory)), attempt))
+                    self.archive.db.execute("UPDATE trial_workers SET log=? WHERE trial=?",
+                                            (str(destination.relative_to(self.archive.directory)), trial))
+                    self.archive.db.execute("UPDATE simulation_attempts SET log=? WHERE id=?",
+                                            (str(destination.relative_to(self.archive.directory)), attempt))
         if trial is not None:
             self.archive.finish(trial, result if error is None else None, error=error,
-                                status="complete" if error is None else status)
-            if attempt is None and self.replacement:
-                with self.archive.db:
-                    self.archive.db.execute("""
-                        UPDATE simulation_attempts SET status=?,error=?,completed=? WHERE trial=?
-                    """, ("complete" if error is None else status, error, now(), trial))
-        if attempt is not None:
-            with self.archive.db:
-                self.archive.db.execute("UPDATE simulation_attempts SET status=?,error=?,completed=? WHERE id=?",
-                                        ("complete" if error is None else status, error, now(), attempt))
-                if trial is None:
-                    self.archive.db.execute("UPDATE births SET status=?,error=? WHERE id=?",
-                                            ("simulation-" + status, error, birth))
-        publish(self.archive)
-        if self.blender is not None and error is None:
-            category = self.archive.db.execute(
-                "SELECT d.category FROM births b JOIN designs d ON d.id=b.design WHERE b.id=?", (birth,)
-            ).fetchone()[0]
-            representative = self.archive.best(category)
-            if representative is not None:
-                (self.renderer or render_representative)(self.archive, representative, self.blender)
-                publish(self.archive)
+                                status="complete" if error is None else status, claim=claim)
+        elif attempt is not None:
+            self.archive.finish_attempt(attempt, error, status, claim=claim)
+        if attempt is not None and self.workers == 1:
+            self.archive.db.execute("UPDATE simulation_attempts SET pid=NULL WHERE id=?", (attempt,))
 
     def _promote(self, job):
-        from .evolution import now
         from .gallery import publish
         if job.trial is not None:
             raise AdapterError("Simulation attempted to reserve its full trial more than once.")
-        job.trial = self.archive.reserve(job.birth, attempt=job.attempt)
+        job.trial = self.archive.reserve(job.birth, attempt=job.attempt, claim=job.claim,
+                                         coordinator_pid=os.getpid())
+        job.claim = self.archive.work_claim("trial", job.trial)
         with self.archive.db:
             if job.process is not None:
                 self.archive.db.execute("INSERT INTO trial_workers(trial,pid,log) VALUES (?,?,?)",
@@ -259,29 +258,24 @@ class TrialPool:
         trial, attempt = None, None
         gated = self.replacement and retry is None
         if retry is not None:
-            trial = self.archive.restart_trial(retry, birth)
+            trial = self.archive.restart_trial(retry, birth, coordinator_pid=os.getpid())
             output = self.archive.directory / "evaluations" / f"{trial:04d}"
             print(f"Retrying interrupted trial {trial} in its existing slot; no additional charge.", flush=True)
         elif self.replacement:
-            from .evolution import now
             if options.short_gate <= 0:
                 raise AdapterError("Replacement accounting requires an enabled short simulation gate.")
-            with self.archive.db:
-                self.archive.db.execute("BEGIN IMMEDIATE")
-                slots = self._slots()
-                if not slots:
-                    raise GateAttemptLimit("Cheap simulation gate attempt cap reached; unused full-simulation allowance is retained.")
-                attempt = self.archive.db.execute("""
-                    INSERT INTO simulation_attempts(birth,round,slot,status,started,pid) VALUES (?,?,?,'running',?,?)
-                """, (birth, self.round, slots[0], now(), os.getpid() if self.workers == 1 else None)).lastrowid
-                self.archive.db.execute("UPDATE births SET status='gating' WHERE id=?", (birth,))
+            attempt = self.archive.start_attempt(birth, self.round,
+                                                 pid=os.getpid() if self.workers == 1 else None,
+                                                 coordinator_pid=os.getpid())
             output = self.archive.directory / "simulation-attempts" / f"{attempt:04d}"
         else:
-            trial = self.archive.reserve(birth)
+            trial = self.archive.reserve(birth, coordinator_pid=os.getpid())
             output = self.archive.directory / "evaluations" / f"{trial:04d}"
         publish(self.archive)
         print(f"Simulation {'attempt ' + str(attempt) if attempt else 'trial ' + str(trial)}: birth {birth}; workers {self.workers}.", flush=True)
-        job = Job(trial, birth, None, None, output.with_suffix(".log"), attempt)
+        claim = self.archive.work_claim("trial" if trial is not None else "attempt",
+                                        trial if trial is not None else attempt)
+        job = Job(trial, birth, None, None, output.with_suffix(".log"), attempt, claim)
         if self.workers == 1:
             try:
                 result = (self.evaluator(checked, output, options, on_gate_passed=lambda: self._promote(job))
@@ -289,19 +283,19 @@ class TrialPool:
                 if not isinstance(result, dict):
                     raise AdapterError("Simulation did not return a result object.")
             except SimulationGateRejected as error:
-                self._finish(job.trial, birth, error=str(error), status="rejected", attempt=attempt)
+                self._finish(job.trial, birth, error=str(error), status="rejected", attempt=attempt, claim=job.claim)
             except (AdapterError, OSError) as error:
-                self._finish(job.trial, birth, error=str(error), attempt=attempt)
+                self._finish(job.trial, birth, error=str(error), attempt=attempt, claim=job.claim)
             else:
-                self._finish(job.trial, birth, result=result, attempt=attempt)
+                self._finish(job.trial, birth, result=result, attempt=attempt, claim=job.claim)
             finally:
                 if job.trial is not None:
                     status = self.archive.db.execute("SELECT status FROM evaluations WHERE id=?", (job.trial,)).fetchone()[0]
                 else:
                     status = self.archive.db.execute("SELECT status FROM simulation_attempts WHERE id=?", (attempt,)).fetchone()[0]
-                if status in ("running", "promoted"):
+                if status in (AttemptState.RUNNING, AttemptState.PROMOTED):
                     self._finish(job.trial, birth, error="Simulation interrupted before returning a result.",
-                                 status="interrupted", attempt=attempt)
+                                 status="interrupted", attempt=attempt, claim=job.claim)
             return job.trial
         receiver, sender = self.context.Pipe(duplex=True)
         log = output.with_suffix(".log")
@@ -321,7 +315,7 @@ class TrialPool:
                 else:
                     self.archive.db.execute("UPDATE simulation_attempts SET pid=?,log=? WHERE id=?",
                                             (process.pid, str(log.relative_to(self.archive.directory)), attempt))
-            self.jobs.append(Job(trial, birth, process, receiver, log, attempt))
+            self.jobs.append(Job(trial, birth, process, receiver, log, attempt, claim))
             registered = True
         finally:
             sender.close()
@@ -330,7 +324,8 @@ class TrialPool:
                     process.terminate()
                     process.join()
                 receiver.close()
-                self._finish(trial, birth, error="Simulation process could not be dispatched; see episode log.", attempt=attempt)
+                self._finish(trial, birth, error="Simulation process could not be dispatched; see episode log.",
+                             attempt=attempt, claim=claim)
                 process.close()
         return trial
 
@@ -358,17 +353,18 @@ class TrialPool:
             job.receiver.close()
             if (job.process.exitcode == 0 and isinstance(message, dict)
                     and isinstance(message.get("result"), dict)):
-                self._finish(job.trial, job.birth, result=message["result"], attempt=job.attempt)
+                self._finish(job.trial, job.birth, result=message["result"], attempt=job.attempt, claim=job.claim)
             elif (job.process.exitcode == 0 and isinstance(message, dict)
                   and isinstance(message.get("rejection"), str)):
-                self._finish(job.trial, job.birth, error=message["rejection"], status="rejected", attempt=job.attempt)
+                self._finish(job.trial, job.birth, error=message["rejection"], status="rejected",
+                             attempt=job.attempt, claim=job.claim)
             else:
                 error = message.get("error") if isinstance(message, dict) else None
                 error = error or f"Simulation process exited with code {job.process.exitcode}; see {job.log.name}."
                 log = (self.archive.directory / "evaluations" / f"{job.trial:04d}.log"
                        if job.attempt is not None and job.trial is not None else job.log)
                 self._finish(job.trial, job.birth, error=error + f" Log: {log.relative_to(self.archive.directory)}",
-                             attempt=job.attempt)
+                             attempt=job.attempt, claim=job.claim)
             job.process.close()
             completed += 1
         return completed
@@ -394,4 +390,4 @@ class TrialPool:
                 accounting = ("Reserved trial will restart on resume without another charge." if job.trial is not None
                               else "No full-simulation slot was consumed.")
                 self._finish(job.trial, job.birth, error=f"{message} {accounting}",
-                             status="interrupted", attempt=job.attempt)
+                             status="interrupted", attempt=job.attempt, claim=job.claim)

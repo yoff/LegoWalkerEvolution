@@ -152,6 +152,23 @@ def test_repeated_interruptions_keep_one_reservation_and_separate_partial_output
         assert (archive.directory / row["archived_output"] / output.name / "partial.txt").read_text() == f"partial {number}"
 
 
+def test_stale_worker_completion_cannot_touch_restarted_trial_files(archive):
+    who = birth(archive)
+    trial = archive.reserve(who)
+    stale = archive.work_claim("trial", trial)
+    archive.finish(trial, error="pause", status="interrupted")
+    archive.restart_trial(trial, who)
+    output = archive.directory / "evaluations" / f"{trial:04d}"
+    output.mkdir(parents=True)
+    (output / "partial.txt").write_text("current worker evidence")
+    with TrialPool(archive, 1, simulated_fixture) as pool:
+        with pytest.raises(AdapterError, match="ownership claim"):
+            pool._finish(trial, who, error="stale worker", claim=stale)
+    assert not (output / "error.json").exists()
+    assert (output / "partial.txt").read_text() == "current worker evidence"
+    assert archive.counts() == {"running": 1}
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 def test_retry_reuses_reserved_trial_preserves_partial_files_and_never_repeats_results(archive, workers):
     who = birth(archive)

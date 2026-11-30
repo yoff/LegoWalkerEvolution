@@ -20,12 +20,12 @@ class Element {
 }
 const nodes = root => [root, ...root.children.flatMap(nodes)];
 const text = root => nodes(root).map(node => node.textContent).join(" ");
-function render(trace, stage = "building", animation = null) {
+function render(trace, stage = "building", animation = null, geometry = null) {
   const context = vm.createContext({document: {createElement: tag => new Element(tag),
     createElementNS: (_, tag) => new Element(tag)}});
   vm.runInContext(cardCode, context);
   return context.pipelineCard({key: "proposal-3", proposal: 3, birth: 1, category: "4-feet",
-    stage, animation, history: "forest.html#proposal-3", visuals: {}, parentPreview: true, construction: trace}, "/versions/v0042/");
+    stage, animation, geometry, history: "forest.html#proposal-3", visuals: {}, parentPreview: true, construction: trace}, "/versions/v0042/");
 }
 test("planning trace exposes rejected builder attempts and correctly scoped report links", () => {
   const card = render({tracked: true, operation: "gear-reduction", counts: {
@@ -116,7 +116,8 @@ test("enumeration keeps the current term open and distinguishes retained geometr
     inspection:{goal:"old-support",rule:"old-route",checked:5,rejected:2,cacheHits:0,conflicts:[],
       fixed:[],reserved:[],candidate:[{part:"old-candidate",body:"chassis",
         low:{x:0,y:0,z:0},high:{x:10,y:10,z:10}}]}}});
-  const card = render({live, tracked:true, events:[], counts:null, operation:null});
+  const card = render({live, tracked:true, events:[], counts:null, operation:null}, "building", null,
+    {checkpoint:{role:"retained-proof",node:"a".repeat(64),updated:"2026-11-28T15:00:00Z"}});
   assert.match(text(card), /Live construction worker/);
   assert.match(text(card), /Enumerating choices · targets · 8\.\ds/);
   assert.match(text(card), /37 checks completed; 31 rejected; 2 cache hits/);
@@ -132,6 +133,14 @@ test("enumeration keeps the current term open and distinguishes retained geometr
   const other = render({live:liveSnapshot(), tracked:true, events:[], counts:null, operation:null});
   assert.equal(nodes(other).filter(node => node.tagName === "svg").length, 0);
   assert(!text(other).includes("aaaaaaaaaaaa"));
+});
+
+test("legacy geometry without projected provenance is not labeled as the current proof", () => {
+  const live = liveSnapshot({inspection:{goal:"support",rule:"route",checked:0,rejected:0,cacheHits:0,
+    fixed:[],reserved:[],candidate:[],conflicts:[]}});
+  const card = render({live, tracked:true, events:[], counts:null, operation:null});
+  assert.match(text(card), /without projected proof provenance—not asserted to be the current term/);
+  assert(!text(card).includes("Geometry checkpoint during current proof"));
 });
 
 test("completed enumeration reports an actual production count, not a percentage", () => {

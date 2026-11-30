@@ -197,6 +197,48 @@ fingerprint the qualification policy; observation reuse requires that fingerprin
 and still rejects changes to physics or qualification conditions. Legacy
 protocols retain their original compatibility rules.
 
+### Pipeline projection: lifecycle, activity and geometry authority
+
+The pipeline owns one typed projection for candidate lifecycle, reported worker
+activity and artifact provenance. Legacy `stage` fields remain a display contract;
+`lifecycle` retains readiness/admission state when the coordinator is paused.
+Construction, screening, cheap-prefix and full simulation activity are distinct
+from assembly-preview and animation activity. A media failure cannot change the
+candidate's lifecycle or manufacture a qualification verdict. Activity reflects
+reported coordinator/job state, not independent proof that an OS process is alive.
+
+Saved candidate previews and parent previews are labeled separately from solver
+geometry. Geometry checkpoints carry request and proof-node identities and are
+classified as current-proof, retained-proof, counterfactual or explicitly unbound.
+The dashboard consumes that classification instead of inferring current authority
+from whichever picture happens to be available. Neither a checkpoint nor a render
+is admission evidence. The read model never updates experiment accounting.
+
+### Scientific compatibility: explicit dependency ownership
+
+New scientific protocols declare a namespaced physics/scoring dependency closure,
+separate from scheduling and presentation. Reuse requires the exact declared
+sources and runtime package versions and verifies both frozen snapshots. Previously
+omitted physics dependencies cannot change without changing scientific identity.
+Legacy protocols retain their original signatures and narrowly scoped equivalence
+rules; crossing from a legacy contract to the new contract requires fresh evidence.
+Package dependencies remain version-bound rather than transitively source-hashed.
+
+### Trial ownership: typed outcomes and transactional transitions
+
+`trial_accounting.py` owns outcome/state validation, generation-token ownership
+claims, transaction nesting and SQLite transition/budget constraints. `Archive`
+owns reservations and same-slot restarts; the worker pool presents the current
+claim when promoting or finishing work. A stale completion cannot modify the
+restarted worker's output. Cheap-attempt promotion and linked full-trial completion
+are atomic database transitions, including across coordinator connections.
+Interrupted retries retain their original reservation and preserve prior output.
+
+Ordinary F# and Python types are not linear ownership proofs: SQLite claims,
+constraints and transactions enforce exclusivity. Legacy integer APIs remain
+compatibility boundaries. Filesystem moves are not transactional with SQLite;
+saved results, checksums and restart provenance remain necessary for recovery.
+
 This milestone deliberately does not convert every search domain or every
 validated Python value. The remaining work is tracked by architectural boundary:
 
@@ -212,20 +254,21 @@ validated Python value. The remaining work is tracked by architectural boundary:
 4. **Identities, scopes and units (pending):** distinguish body/part/choice/protocol
    IDs, units and coordinate spaces; validate runtime provenance bindings at the
    owning boundary and remove duplicated policy-version authorities.
-5. **Trial state and ownership (pending):** represent cheap attempts, reservations,
-   interruptions and completed observations as explicit states; centralize legal
-   transitions and retain transactional, idempotent accounting.
-6. **Lifecycle, activities and artifacts (started):** rendering is orthogonal to
-   lifecycle; extend this separation to worker activity and proof-bound current
-   versus retained geometry through one read-model projection.
-7. **Dependency direction (started):** qualification policy no longer lives in
-   simulation orchestration; separate contracts and archive ownership
-   from orchestration and presentation, removing the need for physics/accounting
-   code to import gallery or dashboard responsibilities.
-8. **Evaluation compatibility (started):** the qualification kernel has an explicit
-   policy identity and implementation fingerprint; extend isolation to physics
-   and scoring, reducing special-case source-equivalence
-   reasoning while preserving immutable historical protocols and observations.
+5. **Trial state and ownership (started):** typed outcomes, ownership claims and
+   SQLite constraints centralize reservation, promotion, interruption, retry and
+   completion. Remaining integer compatibility APIs and nontransactional
+   filesystem publication still need defensive boundaries and recovery.
+6. **Lifecycle, activities and artifacts (started):** the candidate pipeline now
+   projects lifecycle, worker/media activity and proof-bound geometry separately;
+   extend the contract to remaining legacy presentation and artifact producers.
+7. **Dependency direction (started):** qualification, accounting and scientific
+   identity kernels do not import simulation orchestration or presentation;
+   shared adapter errors have a dependency-free owner. Continue extracting
+   archive and simulation ownership from their orchestration entry points.
+8. **Evaluation compatibility (started):** new scientific signatures declare and
+   verify their physics/scoring source closure and runtime package versions.
+   Legacy equivalence rules are preserved only for historical protocols;
+   dependency packages are not transitively source-hashed.
 
 Each milestone must include focused regression or compile-rejection checks for
 its boundary and a concise update to this argument. Publishing a milestone does

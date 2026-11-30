@@ -22,6 +22,8 @@ from .bridge import AdapterError, SIMULATOR_REVISION, check, library_fingerprint
 from .evaluation import EvaluationOptions, evaluate
 from .payload import load_profile
 from .schema import MIN_WALKER_FEET, MAX_FEET
+from .trial_accounting import (TrialOutcome, atomic, available_slots, claim_work,
+                               ensure_trial_schema, require_claim)
 
 ROOT = Path(__file__).resolve().parents[2]
 GRAMMAR = "technic-fourbar-v5"
@@ -143,6 +145,7 @@ class Archive:
         self.db = sqlite3.connect(self.directory / "archive.sqlite3")
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
+        self._claims = {}
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS protocols(
                 id TEXT PRIMARY KEY, definition TEXT NOT NULL);
@@ -214,6 +217,7 @@ class Archive:
             CREATE TRIGGER IF NOT EXISTS immutable_native_actuation BEFORE UPDATE ON native_actuations
             BEGIN SELECT RAISE(ABORT, 'Native controller identity is immutable'); END;
         """)
+        ensure_trial_schema(self.db)
         with self.db:
             for row in self.db.execute("""
                 SELECT a.assembly,a.birth,d.genome FROM native_assemblies a
@@ -330,13 +334,20 @@ class Archive:
                                 (birth, native["batch"], native["directory"], canonical(native["files"])))
         return cursor.lastrowid, identifier
 
-    def reserve(self, birth, *, attempt=None):
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+    def reserve(self, birth, *, attempt=None, coordinator_pid=None, claim=None):
+        with atomic(self.db):
             run = self.db.execute("SELECT * FROM run").fetchone()
             used = self.db.execute("SELECT count(*) FROM evaluations").fetchone()[0]
+            if attempt is None and self._has_attempts():
+                used += self.db.execute(
+                    "SELECT count(*) FROM simulation_attempts WHERE status='running' AND trial IS NULL").fetchone()[0]
             if used >= run["budget"]:
                 raise AdapterError("Evaluation budget exhausted; refusing another simulation.")
+            if attempt is not None:
+                if not self.db.execute(
+                        "SELECT 1 FROM work_claims WHERE kind='attempt' AND identifier=?", (attempt,)).fetchone():
+                    self._claims[("attempt", attempt)] = claim_work(self.db, "attempt", attempt)
+                require_claim(self.db, claim or self.work_claim("attempt", attempt), "attempt", attempt)
             cursor = self.db.execute("""
                 INSERT INTO evaluations(birth,protocol,status,started) VALUES (?,?,'running',?)
             """, (birth, run["protocol"], now()))
@@ -348,15 +359,74 @@ class Archive:
                 if updated.rowcount != 1:
                     raise AdapterError("Only a running cheap attempt may reserve a full-simulation slot.")
                 self.db.execute("UPDATE births SET status='generated' WHERE id=?", (birth,))
+            claim = claim_work(self.db, "trial", cursor.lastrowid, coordinator_pid=coordinator_pid)
+        self._claims[("trial", cursor.lastrowid)] = claim
         return cursor.lastrowid
 
-    def finish(self, evaluation, result=None, error=None, status="complete"):
-        with self.db:
+    def _has_attempts(self):
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE name='simulation_attempts'").fetchone() is not None
+
+    def work_claim(self, kind, identifier):
+        return self._claims.get((kind, identifier))
+
+    def start_attempt(self, birth, round_id, *, pid=None, coordinator_pid=None):
+        from .simulation_gate import GateAttemptLimit
+
+        with atomic(self.db):
+            slots = available_slots(self.db, round_id)
+            if not slots:
+                raise GateAttemptLimit("Cheap simulation gate attempt cap reached; unused full-simulation allowance is retained.")
+            attempt = self.db.execute("""
+                INSERT INTO simulation_attempts(birth,round,slot,status,started,pid) VALUES (?,?,?,'running',?,?)
+            """, (birth, round_id, slots[0], now(), pid)).lastrowid
+            claim = claim_work(self.db, "attempt", attempt, coordinator_pid=coordinator_pid)
+            self.db.execute("UPDATE births SET status='gating' WHERE id=?", (birth,))
+        self._claims[("attempt", attempt)] = claim
+        return attempt
+
+    def finish_attempt(self, attempt, error, status, *, claim=None):
+        outcome = TrialOutcome.parse(status, None, error)
+        with atomic(self.db):
+            require_claim(self.db, claim or self.work_claim("attempt", attempt), "attempt", attempt)
+            row = self.db.execute("SELECT birth FROM simulation_attempts WHERE id=?", (attempt,)).fetchone()
+            updated = self.db.execute("""
+                UPDATE simulation_attempts SET status=?,error=?,completed=?
+                WHERE id=? AND status='running' AND trial IS NULL
+            """, (outcome.state.value, error, now(), attempt))
+            if updated.rowcount != 1:
+                raise AdapterError("Only a running unpromoted attempt can be finalized.")
+            self.db.execute("UPDATE births SET status=?,error=? WHERE id=?",
+                            ("simulation-" + outcome.state.value, error, row["birth"]))
+            self.db.execute("UPDATE work_claims SET coordinator_pid=NULL WHERE kind='attempt' AND identifier=?",
+                            (attempt,))
+
+    def finish(self, evaluation, result=None, error=None, status="complete", *, claim=None):
+        outcome = TrialOutcome.parse(status, result, error)
+        with atomic(self.db):
+            require_claim(self.db, claim or self.work_claim("trial", evaluation), "trial", evaluation)
             cursor = self.db.execute("""
                 UPDATE evaluations SET status=?,result=?,error=?,completed=? WHERE id=? AND status='running'
-            """, (status, canonical(result) if result is not None else None, error, now(), evaluation))
+            """, (outcome.state.value, canonical(result) if result is not None else None, error, now(), evaluation))
             if cursor.rowcount != 1:
                 raise AdapterError("Only a running trial can be finalized; existing outcomes are immutable.")
+            self._sync_attempt(evaluation)
+            self.db.execute("UPDATE work_claims SET coordinator_pid=NULL WHERE kind='trial' AND identifier=?",
+                            (evaluation,))
+            if self._has_attempts():
+                self.db.execute("""
+                    UPDATE work_claims SET coordinator_pid=NULL WHERE kind='attempt'
+                    AND identifier IN (SELECT id FROM simulation_attempts WHERE trial=?)
+                """, (evaluation,))
+
+    def _sync_attempt(self, trial):
+        if self._has_attempts():
+            self.db.execute("""
+                UPDATE simulation_attempts SET status=(SELECT status FROM evaluations WHERE id=trial),
+                completed=(SELECT completed FROM evaluations WHERE id=trial),
+                error=(SELECT error FROM evaluations WHERE id=trial)
+                WHERE trial=? AND status IN ('promoted','interrupted')
+                  AND status!=(SELECT status FROM evaluations WHERE id=trial)
+            """, (trial,))
 
     def interrupted_trials(self):
         return self.db.execute("""
@@ -365,9 +435,8 @@ class Archive:
             WHERE e.status='interrupted' AND e.result IS NULL ORDER BY e.id
         """).fetchall()
 
-    def restart_trial(self, trial, birth):
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+    def restart_trial(self, trial, birth, *, coordinator_pid=None):
+        with atomic(self.db):
             row = self.db.execute("""
                 SELECT e.* FROM evaluations e JOIN run r ON r.protocol=e.protocol
                 WHERE e.id=? AND e.birth=? AND e.status='interrupted' AND e.result IS NULL
@@ -396,21 +465,34 @@ class Archive:
                 VALUES (?,?,?,?,?,?)
             """, (trial, row["error"], row["started"], row["completed"],
                   str(saved.relative_to(self.directory)), now()))
-            self.db.execute("""
-                UPDATE evaluations SET status='running',error=NULL,started=?,completed=NULL WHERE id=?
-            """, (now(), trial))
+            updated = self.db.execute("""
+                UPDATE evaluations SET status='running',error=NULL,started=?,completed=NULL
+                WHERE id=? AND birth=? AND protocol=? AND status='interrupted' AND result IS NULL
+            """, (now(), trial, birth, row["protocol"]))
+            if updated.rowcount != 1:
+                raise AdapterError("Only an interrupted trial without a result can be retried under the same protocol.")
             self.db.execute("DELETE FROM trial_workers WHERE trial=?", (trial,))
             if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='simulation_attempts'").fetchone():
                 self.db.execute("""
-                    UPDATE simulation_attempts SET status='promoted',pid=NULL,error=NULL,completed=NULL WHERE trial=?
+                    UPDATE simulation_attempts SET status='promoted' WHERE trial=? AND status='interrupted'
                 """, (trial,))
+                self.db.execute("""
+                    UPDATE simulation_attempts SET pid=NULL,error=NULL,completed=NULL WHERE trial=?
+                """, (trial,))
+            claim = claim_work(self.db, "trial", trial, coordinator_pid=coordinator_pid)
+        self._claims[("trial", trial)] = claim
         return trial
 
     def recover(self):
+        with atomic(self.db):
+            self._recover_locked()
+
+    def _recover_locked(self):
         attempts = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='simulation_attempts'").fetchone()
         if attempts:
             for attempt in self.db.execute(
                     "SELECT * FROM simulation_attempts WHERE status='running' AND trial IS NULL").fetchall():
+                self._require_abandoned("attempt", attempt["id"])
                 if attempt["pid"] is not None:
                     try:
                         os.kill(attempt["pid"], 0)
@@ -419,11 +501,8 @@ class Archive:
                     else:
                         raise AdapterError(f"Cheap simulation attempt {attempt['id']} is still running; wait before resuming.")
                 message = "Cheap simulation attempt interrupted; no full-simulation slot was consumed."
-                with self.db:
-                    self.db.execute("UPDATE simulation_attempts SET status='interrupted',error=?,completed=? WHERE id=?",
-                                    (message, now(), attempt["id"]))
-                    self.db.execute("UPDATE births SET status='simulation-interrupted',error=? WHERE id=?",
-                                    (message, attempt["birth"]))
+                claim = claim_work(self.db, "attempt", attempt["id"])
+                self.finish_attempt(attempt["id"], message, "interrupted", claim=claim)
                 write_json(self.directory / "simulation-attempts" / f"{attempt['id']:04d}" / "error.json",
                            {"status": "interrupted", "error": message})
         for row in self.db.execute("""
@@ -433,6 +512,7 @@ class Archive:
             output = self.directory / "evaluations" / f"{row['id']:04d}"
             if row["status"] == "interrupted" and not (output / "result.json").exists():
                 continue
+            self._require_abandoned("trial", row["id"])
             child = self.db.execute("SELECT pid FROM trial_workers WHERE trial=?", (row["id"],)).fetchone()
             if child is None and attempts:
                 child = self.db.execute("SELECT pid FROM simulation_attempts WHERE trial=?", (row["id"],)).fetchone()
@@ -444,6 +524,7 @@ class Archive:
                 else:
                     raise AdapterError(f"Simulation process {child['pid']} for trial {row['id']} is still running; "
                                        "wait for it to exit before resuming the dispatcher.")
+            claim = claim_work(self.db, "trial", row["id"])
             output = self.directory / "evaluations" / f"{row['id']:04d}"
             if attempts:
                 attempt = self.db.execute("SELECT id FROM simulation_attempts WHERE trial=?", (row["id"],)).fetchone()
@@ -454,7 +535,7 @@ class Archive:
                         source.rename(output)
                     if source.with_suffix(".log").exists():
                         source.with_suffix(".log").rename(output.with_suffix(".log"))
-                        with self.db:
+                        with atomic(self.db):
                             log = str(output.with_suffix(".log").relative_to(self.directory))
                             self.db.execute("UPDATE simulation_attempts SET log=? WHERE id=?", (log, attempt["id"]))
                             self.db.execute("UPDATE trial_workers SET log=? WHERE trial=?", (log, row["id"]))
@@ -465,7 +546,7 @@ class Archive:
                 except json.JSONDecodeError as error:
                     message = f"Interrupted trial left incomplete result JSON: {error}"
                     if row["status"] == "running":
-                        self.finish(row["id"], error=message, status="interrupted")
+                        self.finish(row["id"], error=message, status="interrupted", claim=claim)
                     result_file.rename(output / "result-partial.json")
                     write_json(output / "error.json", {"status": "interrupted", "error": message})
                     print(f"ERROR: {message}; reserved trial will restart on resume without another charge.", file=sys.stderr)
@@ -477,30 +558,43 @@ class Archive:
                 if result["compatibility"]["ldrawSha256"] != manifest["ldrawSha256"]:
                     raise AdapterError("Interrupted evaluation has a mismatched result checksum.")
                 if row["status"] == "running":
-                    self.finish(row["id"], result)
+                    self.finish(row["id"], result, claim=claim)
                 else:
-                    with self.db:
+                    with atomic(self.db):
                         self.db.execute("""
                             UPDATE evaluations SET status='complete',result=?,error=NULL,completed=?
                             WHERE id=? AND status='interrupted' AND result IS NULL
                         """, (canonical(result), now(), row["id"]))
+                        self._sync_attempt(row["id"])
             else:
                 error = "Interrupted after budget reservation; retry on resume uses the same slot without another charge."
-                self.finish(row["id"], error=error, status="interrupted")
+                self.finish(row["id"], error=error, status="interrupted", claim=claim)
                 write_json(output / "error.json", {"status": "interrupted", "error": error})
         if attempts:
-            with self.db:
+            with atomic(self.db):
                 self.db.execute("""
                     UPDATE simulation_attempts SET status=(SELECT status FROM evaluations WHERE id=trial),
                     completed=(SELECT completed FROM evaluations WHERE id=trial),
                     error=(SELECT error FROM evaluations WHERE id=trial)
                     WHERE trial IS NOT NULL AND status='promoted'
+                    AND (SELECT status FROM evaluations WHERE id=trial) != 'running'
                 """)
                 self.db.execute("""
                     UPDATE simulation_gate_rounds SET status='interrupted' WHERE status='running'
                     AND NOT EXISTS(SELECT 1 FROM simulation_attempts
                                    WHERE round=simulation_gate_rounds.id AND status IN ('running','promoted'))
                 """)
+
+    def _require_abandoned(self, kind, identifier):
+        row = self.db.execute(
+            "SELECT coordinator_pid FROM work_claims WHERE kind=? AND identifier=?", (kind, identifier)).fetchone()
+        if row is not None and row[0] is not None:
+            try:
+                os.kill(row[0], 0)
+            except ProcessLookupError:
+                pass
+            else:
+                raise AdapterError(f"Simulation coordinator {row[0]} for {kind} {identifier} is still running.")
 
     def set_status(self, status):
         with self.db:
@@ -711,6 +805,7 @@ class Generator:
 def protocol_definition(generator, library, options, profile):
     from .motor import definition as motor_definition
     from .motion_carry import POLICY as construction_policy
+    from .scientific_identity import SCIENTIFIC_SOURCES, scientific_contract
     options.validate()
     try:
         compiled = json.loads(generator.invoke("construction-policy"))
@@ -723,8 +818,9 @@ def protocol_definition(generator, library, options, profile):
     sources = [*sorted((ROOT / "src/LegoWalkers.Core").glob("*.fs")),
                *[Path(__file__).with_name(name) for name in
                  ("bridge.py", "collision.py", "evaluation.py", "joint_tree.py", "spatial_gears.py", "stance_support.py", "motion_carry.py", "motor.py", "payload.py", "ground.py", "schema.py", "evolution.py",
-                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
+                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "trial_accounting.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
                ROOT / "src/LegoWalkers.Cli/Program.fs"]
+    sources = sorted(set(sources) | {ROOT / name for name in SCIENTIFIC_SOURCES})
     settings = asdict(options)
     settings["payload_profile"] = None
     from .cycles import FORWARD_CONVENTION_VERSION
@@ -742,7 +838,8 @@ def protocol_definition(generator, library, options, profile):
             "z3": hashlib.sha256(construction_solver(generator).read_bytes()).hexdigest(),
         },
         "versions": {name: importlib.metadata.version(name) for name in
-                     ("mujoco", "numpy", "lego-technic-sim", "legowalkers-sim")},
+                     ("mujoco", "numpy", "lego-technic-sim", "legowalkers-sim", "jsonschema")},
+        "scientificCompatibility": scientific_contract(),
         "evaluation": settings, "payloadProfile": profile,
         "qualification": {"policyVersion": qualification_version,
                           "maxTiltDegrees": 60, "maxClosureErrorMeters": .002,

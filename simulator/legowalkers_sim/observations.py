@@ -9,7 +9,11 @@ import sqlite3
 
 from .bridge import AdapterError, library_fingerprint, load_manifest, write_json
 from .evolution import ROOT, canonical, identity
+from .scientific_identity import (
+    PROTOCOL_FIELD, ScientificContractError, scientific_signature, verify_scientific_sources,
+)
 
+# Historical protocols retain this exact list and their original equivalence rules.
 PHYSICS_SOURCES = ("bridge.py", "collision.py", "evaluation.py", "motor.py", "payload.py", "ground.py", "schema.py", "mass_layout.py")
 
 _GATE_ADDITIONS = {
@@ -147,6 +151,16 @@ class _WithoutOptionalParserCache(ast.NodeTransformer):
 
 def evaluation_signature(protocol):
     """Physics/scoring identity; assembly-specific dependencies are verified on import."""
+    if PROTOCOL_FIELD in protocol:
+        try:
+            return scientific_signature(protocol)
+        except ScientificContractError as error:
+            raise AdapterError(str(error)) from error
+    return _legacy_evaluation_signature(protocol)
+
+
+def _legacy_evaluation_signature(protocol):
+    """Immutable historical identity; never extend its source closure."""
     required = ("simulatorRevision", "versions", "evaluation",
                 "payloadProfile", "qualification", "controller")
     if any(key not in protocol for key in required):
@@ -173,6 +187,16 @@ def compatible_evaluation(original, target, source, *, manifest=None, target_sou
     if evidence_invalidation(original) or evidence_invalidation(target):
         return False
     target_root = Path(target_source) / "protocol-source" if target_source is not None else ROOT
+    if PROTOCOL_FIELD in original or PROTOCOL_FIELD in target:
+        # Never backfill the new contract onto historical measurements.
+        if PROTOCOL_FIELD not in original or PROTOCOL_FIELD not in target:
+            return False
+        try:
+            verify_scientific_sources(original, Path(source) / "protocol-source")
+            verify_scientific_sources(target, target_root)
+            return scientific_signature(original) == scientific_signature(target)
+        except ScientificContractError as error:
+            raise AdapterError(str(error)) from error
     adjusted = {**original, "sourceSha256": dict(original.get("sourceSha256", {}))}
     legacy_support = manifest is not None and not any(
         "contactShape" in foot for foot in manifest.get("motion", {}).get("logicalFeet", []))

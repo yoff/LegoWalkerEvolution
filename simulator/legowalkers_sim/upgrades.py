@@ -14,7 +14,8 @@ from urllib.request import urlopen
 
 from .archive_read import database, definition
 from .bridge import AdapterError, write_json
-from .evolution import Archive, ROOT, now
+from .selection import ROOT, now
+from .archive import Archive
 from .provenance import parse_upgrade, read_upgrade
 
 
@@ -52,7 +53,7 @@ def representatives(sources):
         latest.db.close()
     if population:
         return _population_seeds(sources)
-    from .evolution import fitness
+    from .selection import fitness
     selected = {}
     for directory in sources:
         archive = Archive(directory)

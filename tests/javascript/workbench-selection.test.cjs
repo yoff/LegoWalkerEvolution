@@ -56,7 +56,7 @@ function fixture() {
     summary: {operation: parent ? "lengthen-foot" : "fork", changed: []}
   });
   return {
-    sources: [], admissions: [], contributions: [], checks: [],
+    sources: [], portableSeeds: [], admissions: [], contributions: [], checks: [],
     workspaces: [{id: workspace, label: "Test chain", author: "Test", head: root},
       {id: otherWorkspace, label: "Other", author: "Other test", head: otherRoot}],
     nodes: [node(root, null, "kept"), node(middle, root), node(tip, middle),
@@ -169,6 +169,23 @@ const parameterEdits = [0, 20, 40].map((value, index) => ({
       comparison: {parts: [], motionUnchanged: true}}], summary: {selectedEdit: request.edit}};
   }
   const parameterSelect = page => descendants(page.elements["edit-options"]).find(e => e.dataset.parameterValues);
+
+test("failed assembly refresh leaves the selected retained version and contribution usable", async () => {
+  const state = fixture();
+  Object.assign(state.nodes[0], {preview: true,
+    activities: [{kind: "assembly-preview", status: "failed", error: "Blender stopped"}],
+    geometry: {preview: {matchesCandidate: false}}});
+  const page = start(state);
+  await page.flush();
+  assert.match(text(page.elements.comparison), /Assembly preview: failed - Blender stopped/);
+  assert.match(text(page.elements.comparison), /different files; not this version's current geometry/);
+  assert.equal(page.elements.node.value, root);
+  assert.equal(page.elements["contribute-submit"].disabled, false);
+  assert.match(text(page.elements["contribution-target"]), /not source-bound to this version/);
+  assert(descendants(page.elements["contribution-target"]).some(node => node.src?.endsWith("cycle.svg")));
+  assert(!descendants(page.elements["contribution-target"]).some(node => node.src?.endsWith("walker-v2.png")));
+  assert.equal(state.nodes[0].status, "kept");
+});
 
   test("rebase submits the selected version to a current family and selects its new immutable child", async () => {
     const state = fixture();

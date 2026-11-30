@@ -108,7 +108,8 @@ def implementation_sources():
 # Capture loaded-process support, not an archive's scientific identity. No reload
 # or OS-worker liveness claim is made by this source-byte comparison.
 _STARTUP_SOURCES = implementation_sources()
-_STARTUP_CONTRACTS = tuple(scientific_contract(version) for version in (1, 2))
+_STARTUP_CONTRACTS = tuple(scientific_contract(version, source_revision=revision)
+                           for version in (1, 2) for revision in (1, 2))
 
 
 class CoordinatorFreshness:

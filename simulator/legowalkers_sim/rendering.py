@@ -3,19 +3,81 @@
 import argparse
 import contextlib
 import fcntl
+import json
 import os
 import signal
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
-from .bridge import AdapterError
-from .evolution import Archive, ROOT, render_representative
+from .errors import AdapterError
+from .archive import Archive
+from .selection import ROOT
 from .gallery import publish
+from .media_artifacts import (animation_directory, animation_matches, artifact_provenance, candidate_source,
+                             evaluation_source, require_unchanged)
+
+
+def render_representative(archive, row, blender):
+    """Render only this evaluation's saved poses; a design-level cache is not a trial binding."""
+    if row.get("reused"):
+        return
+    design = archive.directory / "designs" / row["design"]
+    target = design / "renders" / f"{row['id']:04d}"
+    if animation_matches(archive.directory, row["design"], row["id"]):
+        return
+    log = design / "render.log"
+    try:
+        source = candidate_source(design / "candidate")
+        evaluation = evaluation_source(archive.directory, row["id"])
+        with tempfile.TemporaryDirectory(prefix="render-pending-", dir=design) as pending:
+            assets = Path(pending) / "assets"
+            commands = [
+                [sys.executable, str(ROOT / "scripts/preview.py"), "prepare", "--assets", str(assets),
+                 "--manifest", str(design / "candidate/manifest.json"),
+                 "--evaluation", str(archive.directory / "evaluations" / f"{row['id']:04d}"),
+                 "--library", str(archive.library), "--preset", "draft"],
+                [str(blender), "--background", "--factory-startup", "--python-exit-code", "1",
+                 "--python", str(ROOT / "scripts/render_preview.py"), "--", "--assets", str(assets),
+                 "--mode", "still"],
+                [str(blender), "--background", "--factory-startup", "--python-exit-code", "1",
+                 "--python", str(ROOT / "scripts/render_preview.py"), "--", "--assets", str(assets),
+                 "--mode", "animation", "--preset", "draft"],
+            ]
+            with log.open("w") as handle:
+                for command in commands:
+                    subprocess.run(command, stdin=subprocess.DEVNULL, stdout=handle,
+                                   stderr=subprocess.STDOUT, check=True)
+            if not all((assets / name).is_file() for name in ("walker-v2.png", "walker-v2-anchored.mp4")):
+                raise AdapterError("Renderer produced no complete animation.")
+            require_unchanged(design / "candidate", source)
+            if evaluation_source(archive.directory, row["id"]) != evaluation:
+                raise AdapterError("Saved evaluation changed during media preparation.")
+            (assets / "render-info.json").write_text(json.dumps({
+                "source": source, "evaluation": evaluation, "admissionEvidence": False,
+            }) + "\n")
+            retained = Path(pending) / "retained"
+            target.parent.mkdir(exist_ok=True)
+            if target.exists():
+                target.rename(retained)
+            try:
+                assets.rename(target)
+            except OSError:
+                if retained.exists():
+                    retained.rename(target)
+                raise
+        with archive.db:
+            archive.db.execute("DELETE FROM media_errors WHERE design=?", (row["design"],))
+    except (AdapterError, OSError, ValueError, subprocess.SubprocessError) as error:
+        message = f"Preview failed: {error}; see {log.name}."
+        print(f"ERROR: {message}", file=sys.stderr, flush=True)
+        with archive.db:
+            archive.db.execute("INSERT OR REPLACE INTO media_errors VALUES (?,?)", (row["design"], message))
 
 
 def connect(directory):
@@ -82,8 +144,13 @@ class RenderController:
             counts = dict(db.execute("SELECT status,count(*) FROM render_jobs GROUP BY status"))
             current = db.execute("SELECT evaluation FROM render_jobs WHERE status='rendering'").fetchone()
             failures = db.execute("SELECT error FROM render_jobs WHERE status='failed' ORDER BY evaluation DESC LIMIT 1").fetchone()
-            recent = [{"trial": job["evaluation"], "video": f"designs/{job['design']}/render/walker-v2-anchored.mp4",
-                       "history": f"history/{job['birth']:04d}.html"} for job in db.execute("""
+            recent = [{"trial": job["evaluation"], "video": str(
+                           (animation_directory(self.directory, job["design"], job["evaluation"])
+                            / "walker-v2-anchored.mp4").relative_to(self.directory)),
+                       "history": f"history/{job['birth']:04d}.html",
+                       "artifact": artifact_provenance(self.directory / "designs" / job["design"],
+                           animation_directory(self.directory, job["design"], job["evaluation"]))}
+                      for job in db.execute("""
                 SELECT j.evaluation,j.design,e.birth FROM render_jobs j
                 JOIN evaluations e ON e.id=j.evaluation WHERE j.status='complete'
                 ORDER BY j.evaluation DESC LIMIT 5""")]
@@ -240,8 +307,8 @@ def render_trial(directory, library, blender, trial):
         if not (directory / "evaluations" / f"{trial:04d}" / "poses.json").is_file():
             raise AdapterError(f"Trial {trial} has no recorded poses; rendering will not replay physics.")
         render_representative(archive, row, blender)
-        target = directory / "designs" / row["design"] / "render"
-        if not all((target / name).is_file() for name in ("walker-v2.png", "walker-v2-anchored.mp4")):
+        target = animation_directory(directory, row["design"], trial)
+        if not animation_matches(directory, row["design"], trial):
             raise AdapterError(f"Trial {trial} produced no complete animation; see {target.parent / 'render.log'}.")
     finally:
         archive.db.close()

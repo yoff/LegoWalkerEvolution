@@ -9,7 +9,8 @@ import re
 import sqlite3
 
 from .bridge import AdapterError
-from .evolution import Archive, category_descriptors, fitness, is_qualified
+from .selection import category_descriptors, fitness, is_qualified
+from .archive_read import ArchiveReadModel
 from .provenance import ImportedFounder, classify_parents, read_upgrade
 
 
@@ -95,12 +96,8 @@ class Node:
     preview_caption: str | None = None
 
 
-class _PopulationView:
+class _PopulationView(ArchiveReadModel):
     """Use the ordinary retention policy without opening or migrating an archive."""
-
-    outcomes = Archive.outcomes
-    founder = Archive.founder
-    protocol = Archive.protocol
 
     def __init__(self, db, directory):
         self.db = db
@@ -126,7 +123,7 @@ def _state(status, result=None):
 
 
 def nodes(db, prefix=""):
-    from .evolution import evidence_invalidation
+    from .selection import evidence_invalidation
     from .gallery import display_result, media_directory
     from .screening_reports import rejections
 

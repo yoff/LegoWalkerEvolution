@@ -8,9 +8,12 @@ import sys
 from .bridge import AdapterError, check, load_manifest, logical_foot_count, write_json
 from .evaluation import evaluate
 from .mass_layout import mass_layout_gate
-from .evolution import MAX_FEET, MIN_WALKER_FEET, SEARCH_POLICY, render_representative, validate_search_candidate
+from .selection import SEARCH_POLICY, validate_search_candidate
+from .schema import MAX_FEET, MIN_WALKER_FEET
+from .rendering import render_representative
 from .screening import GATE_ORDER, screen_batch
 from .pipeline import record, screening_observer
+from .schema import candidate_file_names as _candidate_file_names
 
 DEFERRED_CONSTRUCTION = "queued-motion-inputs-v1"
 
@@ -109,15 +112,6 @@ def refresh_seed_exports(source, cache, generator):
         seed_batches(rebuilt)
         rebuilt.rename(target)
     return target
-
-
-def _candidate_file_names(candidate, manifest):
-    names = ["manifest.json", manifest["modelFile"], "program.json", "realization.json", "gates.json", "cycle.svg"]
-    names.extend(name for name in (
-        "construction.json", "grammar.json", "initial-ground-clearance.json", "motion-phases.json",
-        "motion-space.json", "construction-proof.json", "ground-plan.json")
-        if (candidate / name).is_file())
-    return names
 
 
 def _queue(source, *, motion_source=False):
@@ -354,40 +348,16 @@ def evaluate_native_candidate(archive, birth, manifest_path, library, options, b
         print(f"ERROR: Candidate rejected before trial reservation: {error}", file=sys.stderr, flush=True)
         publish(archive)
         return 1
-    manifest = checked.manifest
     write_json(destination / "mass-layout.json", layout)
     write_json(destination / "compatibility.json", checked.report)
     record(archive, birth, "ready", "Preflight passed; awaiting trial reservation.")
     if pool is not None:
         pool.submit(birth, checked, options)
         return 0
-    if archive.protocol().get("execution", {}).get("simulationGateAccounting"):
-        from .parallel import TrialPool
-        with TrialPool(archive, 1, evaluate, blender) as pool:
-            pool.submit(birth, checked, options)
-        return pool.failures
-    from .admission import admit
-    admission = admit(archive, birth, checked, options)
-    trial = archive.reserve(birth, admission=admission)
-    output = archive.directory / "evaluations" / f"{trial:04d}"
-    publish(archive)
-    print(f"Native trial {trial}: {logical_foot_count(manifest)} feet, {manifest['motion']['genotypeId'][:10]}", flush=True)
-    failures = 0
-    try:
-        result = evaluate(checked, output, options)
-        archive.finish(trial, result)
-    except (AdapterError, OSError) as error:
-        archive.finish(trial, error=str(error), status="failed")
-        write_json(output / "error.json", {"status": "failed", "error": str(error)})
-        failures = 1
-        print(f"ERROR: Native trial {trial} failed: {error}", file=sys.stderr, flush=True)
-    publish(archive)
-    if blender is not None:
-        representative = archive.best(f"{logical_foot_count(manifest)}-feet")
-        if representative is not None:
-            render_representative(archive, representative, blender)
-            publish(archive)
-    return failures
+    from .parallel import TrialPool
+    with TrialPool(archive, 1, evaluate, blender) as simulations:
+        simulations.submit(birth, checked, options)
+    return simulations.failures
 
 
 def search_native(archive, source: Path, library: Path, options, blender=None, *, workers=1):

@@ -323,7 +323,7 @@ def test_new_protocol_registration_freezes_the_scientific_contract(tmp_path, mon
                                 if command == "construction-policy" else "3001.dat")
     monkeypatch.setattr(evolution, "library_fingerprint", lambda *args: "fixture")
     definition = evolution.protocol_definition(generator, tmp_path, EvaluationOptions(), {})
-    assert definition["scientificCompatibility"] == scientific_contract(version=2)
+    assert definition["scientificCompatibility"] == scientific_contract(version=2, source_revision=2)
     verify_scientific_sources(definition, SCIENTIFIC_ROOT)
     assert evaluation_signature(definition)
 

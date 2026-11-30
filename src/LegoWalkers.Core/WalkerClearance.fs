@@ -36,32 +36,39 @@ module WalkerClearance =
     let rodRadius = 3.0
     let warningMargin = 2.0
     let private clamp low high value = max low (min high value)
-    let private coordinates (v: Vec3) = [v.X;v.Y;v.Z]
 
-    let segmentDistance a b c d =
-        let u,v,w = Vec3.subtract b a,Vec3.subtract d c,Vec3.subtract a c
-        let aa,bb,cc = Vec3.dot u u,Vec3.dot u v,Vec3.dot v v
-        let dd,ee = Vec3.dot u w,Vec3.dot v w
+    let segmentDistanceMeasured (a: Point3<'Space>) (b: Point3<'Space>) (c: Point3<'Space>) (d: Point3<'Space>) =
+        let u,v,w = Point3.difference b a,Point3.difference d c,Point3.difference a c
+        let aa,bb,cc = Displacement3.dot u u,Displacement3.dot u v,Displacement3.dot v v
+        let dd,ee = Displacement3.dot u w,Displacement3.dot v w
         let s,t =
-            if aa < 1e-12 && cc < 1e-12 then 0.0,0.0
-            elif aa < 1e-12 then 0.0,clamp 0.0 1.0 (ee/cc)
-            elif cc < 1e-12 then clamp 0.0 1.0 (-dd/aa),0.0
+            if aa < 1e-12<ldu^2> && cc < 1e-12<ldu^2> then 0.0,0.0
+            elif aa < 1e-12<ldu^2> then 0.0,clamp 0.0 1.0 (ee/cc)
+            elif cc < 1e-12<ldu^2> then clamp 0.0 1.0 (-dd/aa),0.0
             else
                 let determinant = aa*cc-bb*bb
-                let s = if determinant > 1e-12 then clamp 0.0 1.0 ((bb*ee-cc*dd)/determinant) else 0.0
+                let s = if determinant > 1e-12<ldu^4> then clamp 0.0 1.0 ((bb*ee-cc*dd)/determinant) else 0.0
                 let t = (bb*s+ee)/cc
                 if t < 0.0 then clamp 0.0 1.0 (-dd/aa),0.0
                 elif t > 1.0 then clamp 0.0 1.0 ((bb-dd)/aa),1.0
                 else s,t
-        let p,q = Vec3.add a (Vec3.scale s u),Vec3.add c (Vec3.scale t v)
-        Vec3.distance p q,p,q
+        let p,q = Point3.translate a (Displacement3.scale s u),Point3.translate c (Displacement3.scale t v)
+        Point3.distance p q,p,q
 
-    let segmentBoxDistance a b low high =
-        let start,delta = coordinates a,coordinates (Vec3.subtract b a)
+    /// Raw LDraw compatibility boundary; the distance kernel retains frame and length information.
+    let segmentDistance a b c d =
+        let point raw : Point3<WorldSpace> = LDrawGeometry.point raw
+        let distance,p,q = segmentDistanceMeasured (point a) (point b) (point c) (point d)
+        float distance,LDrawGeometry.rawPoint p,LDrawGeometry.rawPoint q
+
+    let segmentBoxDistanceMeasured (a: Point3<'Space>) (b: Point3<'Space>) (low: Point3<'Space>) (high: Point3<'Space>) =
+        let coordinates p = [Point3.x p;Point3.y p;Point3.z p]
+        let offset = Point3.difference b a
+        let start,delta = coordinates a,[Displacement3.x offset;Displacement3.y offset;Displacement3.z offset]
         let axes = List.zip (List.zip start delta) (List.zip (coordinates low) (coordinates high))
         let breaks =
             [0.0;1.0] @ (axes |> List.collect (fun ((origin,d),(lo,hi)) ->
-                if abs d < 1e-12 then []
+                if abs d < 1e-12<ldu> then []
                 else [(lo-origin)/d;(hi-origin)/d] |> List.filter (fun t -> t > 0.0 && t < 1.0)))
             |> List.distinct |> List.sort
         let candidates = breaks @ [
@@ -73,14 +80,21 @@ module WalkerClearance =
                     elif point > hi then Some (d,origin-hi)
                     else None)
                 let aa = active |> List.sumBy (fun (d,_) -> d*d)
-                if aa > 1e-12 then
+                if aa > 1e-12<ldu^2> then
                     let bb = active |> List.sumBy (fun (d,offset) -> d*offset)
                     yield clamp left right (-bb/aa)
         ]
         candidates |> List.map (fun t ->
-            let p = Vec3.add a (Vec3.scale t (Vec3.subtract b a))
-            let q = Vec3.create (clamp low.X high.X p.X) (clamp low.Y high.Y p.Y) (clamp low.Z high.Z p.Z)
-            Vec3.distance p q,p,q) |> List.minBy (fun (distance,_,_) -> distance)
+            let p = Point3.translate a (Displacement3.scale t (Point3.difference b a))
+            let q = Point3.create (clamp (Point3.x low) (Point3.x high) (Point3.x p))
+                                 (clamp (Point3.y low) (Point3.y high) (Point3.y p))
+                                 (clamp (Point3.z low) (Point3.z high) (Point3.z p))
+            Point3.distance p q,p,q) |> List.minBy (fun (distance,_,_) -> distance)
+
+    let segmentBoxDistance a b low high =
+        let point raw : Point3<PartSpace> = LDrawGeometry.point raw
+        let distance,p,q = segmentBoxDistanceMeasured (point a) (point b) (point low) (point high)
+        float distance,LDrawGeometry.rawPoint p,LDrawGeometry.rawPoint q
 
     let private linkParts = Set.ofList ["32523.dat";"60483.dat";"32316.dat";"32524.dat";"32525.dat";
                                         "32526.dat";"32271.dat";"32063.dat";"6632.dat"]
@@ -94,28 +108,25 @@ module WalkerClearance =
         | part -> Realization.bounds part
 
     let internal initialEnvelope (p: WalkerPlacement) =
-            let local =
+            let local : Bounds3<PartSpace> option =
                 match Catalog.gearTeeth p.Part with
                 | Some teeth ->
-                    let radius = float teeth*1.25+4.0
-                    Some(Vec3.create -radius -radius -10,Vec3.create radius radius 10)
+                    let radius = float teeth * 1.25<ldu> + 4.0<ldu>
+                    Some(Bounds3.create (Point3.create -radius -radius -10.0<ldu>) (Point3.create radius radius 10.0<ldu>))
                 | None when (Catalog.get p.Part).Connector.IsSome ->
                     let low,high = Catalog.shaftRange p.Part
-                    Some(Vec3.create low -10 -10,Vec3.create high 10 10)
-                | None -> bounds p.Part
-            local |> Option.map (fun (lo,hi) ->
-                let points = [for x in [lo.X;hi.X] do
-                                  for y in [lo.Y;hi.Y] do
-                                      for z in [lo.Z;hi.Z] ->
-                                          Vec3.add p.Position (Rotation.apply p.Rotation (Vec3.create x y z))]
-                Vec3.create ((points |> List.minBy _.X).X) ((points |> List.minBy _.Y).Y) ((points |> List.minBy _.Z).Z),
-                Vec3.create ((points |> List.maxBy _.X).X) ((points |> List.maxBy _.Y).Y) ((points |> List.maxBy _.Z).Z))
-    let internal envelopeOverlapRisk (a: (Vec3 * Vec3) option) (b: (Vec3 * Vec3) option) =
+                    Some(Bounds3.create (Point3.create (low*1.0<ldu>) -10.0<ldu> -10.0<ldu>)
+                                        (Point3.create (high*1.0<ldu>) 10.0<ldu> 10.0<ldu>))
+                | None -> bounds p.Part |> Option.map LDrawGeometry.bounds
+            local |> Option.map (fun bounds ->
+                let placement : RigidTransform<PartSpace, InstanceSpace> =
+                    RigidTransform.create (LDrawGeometry.point p.Position) p.Rotation
+                bounds |> Bounds3.corners
+                |> List.map (RigidTransform.transformPoint placement) |> Bounds3.ofPoints)
+    let internal envelopeOverlapRisk (a: Bounds3<InstanceSpace> option) (b: Bounds3<InstanceSpace> option) =
         match a,b with
-        | Some(alo,ahi),Some(blo,bhi) ->
-            max 0.0 (min (min ahi.X bhi.X-max alo.X blo.X)
-                         (min (min ahi.Y bhi.Y-max alo.Y blo.Y) (min ahi.Z bhi.Z-max alo.Z blo.Z)))
-        | _ -> 0.0
+        | Some a,Some b -> Bounds3.overlapDepth a b
+        | _ -> 0.0<ldu>
 
     let internal initialOverlapRisk a b =
         envelopeOverlapRisk (initialEnvelope a) (initialEnvelope b)
@@ -127,10 +138,10 @@ module WalkerClearance =
             |> List.map (fun p -> p.Id,initialEnvelope p)
         if envelopes.Length<>feet.Count || envelopes |> List.exists (snd >> Option.isNone) then
             invalidArg "feet" "Initial foot clearance requires bounded envelopes for every physical foot."
-        envelopes |> List.map (snd >> Option.get >> snd >> _.Y) |> List.max
+        envelopes |> List.map (snd >> Option.get >> Bounds3.high >> Point3.y) |> List.max
 
     let internal initialGroundIntrusion floor (p: WalkerPlacement) =
-        initialEnvelope p |> Option.map (fun (_,hi) -> max 0.0 (hi.Y-floor))
+        initialEnvelope p |> Option.map (fun bounds -> max 0.0<ldu> (Point3.y (Bounds3.high bounds)-floor))
         |> Option.defaultWith (fun () -> invalidArg "part" $"No bounded initial envelope for {p.Id}.")
 
     let writeInitialGround directory (g: WalkerGenome) =
@@ -140,36 +151,44 @@ module WalkerClearance =
         let modeled,unmodeled = parts |> List.partition (fun p -> (initialEnvelope p).IsSome)
         let intrusions =
             modeled |> List.filter (fun p -> not (feet.Contains p.Id))
-            |> List.map (fun p -> {| part = p.Id; intrusionLdu = initialGroundIntrusion floor p |})
+            |> List.map (fun p -> {| part = p.Id; intrusionLdu = initialGroundIntrusion floor p |> float |})
             |> List.filter (fun p -> p.intrusionLdu>1e-6) |> List.sortByDescending _.intrusionLdu
         File.WriteAllText(Path.Combine(directory,"initial-ground-clearance.json"),Realization.json {|
             version = "initial-foot-clearance-v1"; authority = "advisory-only"
-            footEnvelopeFloorYLdu = floor; intrusions = intrusions
+            footEnvelopeFloorYLdu = float floor; intrusions = intrusions
             unmodeledParts = unmodeled |> List.map _.Id; dynamicTrials = 0
             limitations = ["Initial LDraw pose only; positive Y points down."
                            "Conservative housing/part envelopes, not exact permitted contact surfaces."
                            "No static-balance or whole-gait support requirement; exact reconstruction and simulation remain mandatory."]
         |}+"\n")
 
+    let private pose (value: MotionPose) : RigidTransform<BodySpace, InstanceSpace> =
+        RigidTransform.create (LDrawGeometry.point value.Origin) (Rotation.aroundZ value.Angle)
+
+    let private relative (origin: MotionPose) (point: Point3<InstanceSpace>) : Point3<BodySpace> =
+        let inverseRotation : RigidTransform<InstanceSpace, BodySpace> =
+            RigidTransform.create (Point3.create 0.0<ldu> 0.0<ldu> 0.0<ldu>) (Rotation.aroundZ -origin.Angle)
+        let offset = Point3.difference point (LDrawGeometry.point origin.Origin)
+        let rotated = RigidTransform.transformDisplacement inverseRotation offset
+        Point3.create (Displacement3.x rotated) (Displacement3.y rotated) (Displacement3.z rotated)
+
     let internal sweptEnvelope (initial: MotionFrame) (frames: MotionFrame list) body (part: WalkerPlacement) =
         let origin = initial.Poses[body]
-        let offset = Rotation.apply (Rotation.aroundZ -origin.Angle) (Vec3.subtract part.Position origin.Origin)
+        let offset = relative origin (LDrawGeometry.point part.Position)
         let boxes = frames |> List.choose (fun frame ->
-            let pose = frame.Poses[body]
-            let rotate = Rotation.apply (Rotation.aroundZ (pose.Angle-origin.Angle))
-            initialEnvelope {part with Position=Motion.transform pose offset
+            let current = frame.Poses[body]
+            let rotate = Rotation.apply (Rotation.aroundZ (current.Angle-origin.Angle))
+            initialEnvelope {part with Position=RigidTransform.transformPoint (pose current) offset |> LDrawGeometry.rawPoint
                                        Rotation={X=rotate part.Rotation.X;Y=rotate part.Rotation.Y;Z=rotate part.Rotation.Z}})
         if boxes.IsEmpty then None
         else
-            let lows,highs = List.unzip boxes
-            Some(Vec3.create ((lows |> List.minBy _.X).X) ((lows |> List.minBy _.Y).Y) ((lows |> List.minBy _.Z).Z),
-                 Vec3.create ((highs |> List.maxBy _.X).X) ((highs |> List.maxBy _.Y).Y) ((highs |> List.maxBy _.Z).Z))
+            boxes |> List.collect (fun bounds -> [Bounds3.low bounds;Bounds3.high bounds]) |> Bounds3.ofPoints |> Some
 
     type private Shape = {
         Part: WalkerPlacement
-        Body: string
-        Rods: (Vec3 * Vec3) list
-        Box: (Vec3 * Vec3) option
+        Body: BodyId
+        Rods: (Point3<PartSpace> * Point3<PartSpace>) list
+        Box: Bounds3<PartSpace> option
     }
 
     let private shapes (s: ScreenedMotion) (g: WalkerGenome) =
@@ -178,41 +197,44 @@ module WalkerClearance =
             body.Parts |> List.map (fun part ->
                 let rods =
                     if not (grounded.Contains body.Body) && linkParts.Contains part.Part then
-                        let points = (Catalog.get part.Part).Ports |> List.map _.Position |> List.distinct
+                        let points = (Catalog.get part.Part).Ports |> List.map (_.Position >> LDrawGeometry.point) |> List.distinct
                         let reduced = points |> List.fold (fun acc point ->
+                            let collinear previous last =
+                                let a,b = Point3.difference last previous,Point3.difference point last
+                                let x,y,z = Displacement3.cross a b
+                                sqrt (x*x+y*y+z*z) < 1e-8<ldu^2> && Displacement3.dot a b > 0.0<ldu^2>
                             match acc with
-                            | last::previous::rest when
-                                Vec3.length (Vec3.cross (Vec3.subtract last previous) (Vec3.subtract point last)) < 1e-8
-                                && Vec3.dot (Vec3.subtract last previous) (Vec3.subtract point last) > 0.0 ->
+                            | last::previous::rest when collinear previous last ->
                                 point::previous::rest
                             | _ -> point::acc) [] |> List.rev
                         List.pairwise reduced
                     else []
-                { Part = part; Body = body.Body; Rods = rods; Box = if rods.IsEmpty then bounds part.Part else None }))
+                { Part = part; Body = BodyId.ofString body.Body; Rods = rods
+                  Box = if rods.IsEmpty then bounds part.Part |> Option.map LDrawGeometry.bounds else None }))
 
-    let private world (s: ScreenedMotion) (frame: MotionFrame) shape local =
-        let initial = s.Frames.Head.Poses[shape.Body]
-        let point = Vec3.add shape.Part.Position (Rotation.apply shape.Part.Rotation local)
-        let relative = Rotation.apply (Rotation.aroundZ -initial.Angle) (Vec3.subtract point initial.Origin)
-        Motion.transform frame.Poses[shape.Body] relative
+    let private world (s: ScreenedMotion) (frame: MotionFrame) shape (local: Point3<PartSpace>) =
+        let id = BodyId.value shape.Body
+        let initial = s.Frames.Head.Poses[id]
+        let placement : RigidTransform<PartSpace, InstanceSpace> =
+            RigidTransform.create (LDrawGeometry.point shape.Part.Position) shape.Part.Rotation
+        local |> RigidTransform.transformPoint placement |> relative initial
+        |> RigidTransform.transformPoint (pose frame.Poses[id])
 
     let private local (s: ScreenedMotion) (frame: MotionFrame) shape point =
-        let initial,current = s.Frames.Head.Poses[shape.Body],frame.Poses[shape.Body]
-        let relative = Rotation.apply (Rotation.aroundZ -current.Angle) (Vec3.subtract point current.Origin)
-        let original = Vec3.subtract (Motion.transform initial relative) shape.Part.Position
-        Vec3.create (Vec3.dot original shape.Part.Rotation.X) (Vec3.dot original shape.Part.Rotation.Y)
-                    (Vec3.dot original shape.Part.Rotation.Z)
+        let id = BodyId.value shape.Body
+        let initial,current = s.Frames.Head.Poses[id],frame.Poses[id]
+        let placement : RigidTransform<PartSpace, InstanceSpace> =
+            RigidTransform.create (LDrawGeometry.point shape.Part.Position) shape.Part.Rotation
+        point |> relative current |> RigidTransform.transformPoint (pose initial)
+        |> RigidTransform.inversePoint placement
 
     let private envelope s frame shape =
-        let radius = if shape.Rods.IsEmpty then 0.0 else rodRadius
+        let radius = if shape.Rods.IsEmpty then 0.0<ldu> else rodRadius*1.0<ldu>
         let points =
             match shape.Box with
-            | Some (lo,hi) -> [for x in [lo.X;hi.X] do
-                                  for y in [lo.Y;hi.Y] do
-                                      for z in [lo.Z;hi.Z] -> world s frame shape (Vec3.create x y z)]
+            | Some bounds -> Bounds3.corners bounds |> List.map (world s frame shape)
             | None -> shape.Rods |> List.collect (fun (a,b) -> [world s frame shape a;world s frame shape b])
-        Vec3.create ((points |> List.minBy _.X).X-radius) ((points |> List.minBy _.Y).Y-radius) ((points |> List.minBy _.Z).Z-radius),
-        Vec3.create ((points |> List.maxBy _.X).X+radius) ((points |> List.maxBy _.Y).Y+radius) ((points |> List.maxBy _.Z).Z+radius)
+        Bounds3.ofPoints points |> Bounds3.expand radius
 
     let private jointRegions (s: ScreenedMotion) (g: WalkerGenome) frame a b =
         g.Connections |> List.collect (fun pivot ->
@@ -220,27 +242,31 @@ module WalkerClearance =
             else
                 s.Program.Hinges |> List.choose (fun hinge ->
                     if List.contains hinge.Id pivot.Hinges
-                       && Set.ofList [hinge.A.Body;hinge.B.Body] = Set.ofList [a.Body;b.Body] then
-                        let joint = Motion.position s.Graph frame hinge.A |> Result.defaultWith invalidOp
+                       && ([hinge.A.Body;hinge.B.Body] |> List.map BodyId.ofString |> Set.ofList) = Set.ofList [a.Body;b.Body] then
+                        let joint : Point3<InstanceSpace> =
+                            Motion.position s.Graph frame hinge.A |> Result.defaultWith invalidOp |> LDrawGeometry.point
                         let lo,hi = Catalog.shaftRange pivot.Placement.Part
-                        let depths = [pivot.Placement.Position.Z+lo*pivot.Placement.Rotation.X.Z
-                                      pivot.Placement.Position.Z+hi*pivot.Placement.Rotation.X.Z]
-                        Some (joint,List.min depths-rodRadius,List.max depths+rodRadius)
+                        let origin : Point3<InstanceSpace> = LDrawGeometry.point pivot.Placement.Position
+                        let originZ = Point3.z origin
+                        let depths = [originZ+lo*1.0<ldu>*pivot.Placement.Rotation.X.Z
+                                      originZ+hi*1.0<ldu>*pivot.Placement.Rotation.X.Z]
+                        Some (joint,List.min depths-rodRadius*1.0<ldu>,List.max depths+rodRadius*1.0<ldu>)
                     else None))
 
     let private trimJoints regions segments =
-        regions |> List.fold (fun remaining ((joint: Vec3),low,high) ->
-            remaining |> List.collect (fun ((a: Vec3),(b: Vec3)) ->
-                let dx,dy = b.X-a.X,b.Y-a.Y
-                let x,y = a.X-joint.X,a.Y-joint.Y
-                let aa,bb,cc = dx*dx+dy*dy,2.0*(x*dx+y*dy),x*x+y*y-144.0
+        regions |> List.fold (fun remaining ((joint: Point3<InstanceSpace>),low,high) ->
+            remaining |> List.collect (fun (a,b) ->
+                let delta,offset = Point3.difference b a,Point3.difference a joint
+                let dx,dy = Displacement3.x delta,Displacement3.y delta
+                let x,y = Displacement3.x offset,Displacement3.y offset
+                let aa,bb,cc = dx*dx+dy*dy,2.0*(x*dx+y*dy),x*x+y*y-144.0<ldu^2>
                 let discriminant = bb*bb-4.0*aa*cc
-                if min a.Z b.Z < low || max a.Z b.Z > high || discriminant < 0.0 then [a,b]
-                elif aa < 1e-12 then if cc <= 0.0 then [] else [a,b]
+                if min (Point3.z a) (Point3.z b) < low || max (Point3.z a) (Point3.z b) > high || discriminant < 0.0<ldu^4> then [a,b]
+                elif aa < 1e-12<ldu^2> then if cc <= 0.0<ldu^2> then [] else [a,b]
                 else
                     let left = max 0.0 ((-bb-sqrt discriminant)/(2.0*aa))
                     let right = min 1.0 ((-bb+sqrt discriminant)/(2.0*aa))
-                    let at t = Vec3.add a (Vec3.scale t (Vec3.subtract b a))
+                    let at t = Point3.translate a (Displacement3.scale t (Point3.difference b a))
                     if left >= right then [a,b]
                     else [if left > 1e-9 then yield a,at left
                           if right < 1.0-1e-9 then yield at right,b])) segments
@@ -254,43 +280,41 @@ module WalkerClearance =
         seq {
             for x,y in rodsA do
                 for u,v in rodsB do
-                    let distance,p,q = segmentDistance x y u v
-                    yield distance-2.0*rodRadius,p,q
+                    let distance,p,q = segmentDistanceMeasured x y u v
+                    yield distance-2.0*rodRadius*1.0<ldu>,p,q
                 match b.Box with
-                | Some (lo,hi) ->
-                    let distance,p,q = segmentBoxDistance (local s frame b x) (local s frame b y) lo hi
-                    yield distance-rodRadius,world s frame b p,world s frame b q
+                | Some bounds ->
+                    let distance,p,q = segmentBoxDistanceMeasured (local s frame b x) (local s frame b y) (Bounds3.low bounds) (Bounds3.high bounds)
+                    yield distance-rodRadius*1.0<ldu>,world s frame b p,world s frame b q
                 | None -> ()
             if a.Box.IsSome then
-                let lo,hi = a.Box.Value
+                let bounds = a.Box.Value
                 for u,v in rodsB do
-                    let distance,q,p = segmentBoxDistance (local s frame a u) (local s frame a v) lo hi
-                    yield distance-rodRadius,world s frame a p,world s frame a q
+                    let distance,q,p = segmentBoxDistanceMeasured (local s frame a u) (local s frame a v) (Bounds3.low bounds) (Bounds3.high bounds)
+                    yield distance-rodRadius*1.0<ldu>,world s frame a p,world s frame a q
         }
 
     let private scan s g modeled frame =
         let placed = modeled |> List.map (fun shape -> shape,envelope s frame shape) |> List.toArray
         [for i in 0..placed.Length-1 do
-            let a,(al,ah) = placed[i]
+            let a,aBounds = placed[i]
             for j in i+1..placed.Length-1 do
-                let b,(bl,bh) = placed[j]
+                let b,bBounds = placed[j]
                 if a.Body <> b.Body && not (a.Rods.IsEmpty && b.Rods.IsEmpty)
-                   && max al.X bl.X-min ah.X bh.X <= 10.0
-                   && max al.Y bl.Y-min ah.Y bh.Y <= 10.0
-                   && max al.Z bl.Z-min ah.Z bh.Z <= 10.0 then
+                   && Bounds3.within 10.0<ldu> aBounds bBounds then
                     let candidates = distances s g frame a b |> Seq.filter (fun (distance,_,_) ->
-                        distance <= 10.0) |> Seq.toList
+                        distance <= 10.0<ldu>) |> Seq.toList
                     if not candidates.IsEmpty then
                         let distance,p,q = candidates |> List.minBy (fun (d,_,_) -> d)
-                        yield { Parts = [a.Part.Id;b.Part.Id]; Bodies = [a.Body;b.Body]
+                        yield { Parts = [a.Part.Id;b.Part.Id]; Bodies = [BodyId.value a.Body;BodyId.value b.Body]
                                 InputAngleRadians = frame.InputAngle; FirstInputAngleRadians = frame.InputAngle
-                                ClearanceLdu = distance; PointA = p; PointB = q }]
+                                ClearanceLdu = float distance; PointA = LDrawGeometry.rawPoint p; PointB = LDrawGeometry.rawPoint q }]
 
     let private repeats (s: ScreenedMotion) (frames: MotionFrame list) =
         let first,last = frames.Head,List.last frames
         s.Program.Bodies |> List.forall (fun body ->
             let a,b = first.Poses[body.Id],last.Poses[body.Id]
-            Vec3.distance a.Origin b.Origin < 1e-5
+            Point3.distance (LDrawGeometry.point a.Origin : Point3<InstanceSpace>) (LDrawGeometry.point b.Origin) < 1e-5<ldu>
             && abs (atan2 (sin (a.Angle-b.Angle)) (cos (a.Angle-b.Angle))) < 1e-6)
 
     let internal completeFrames (s: ScreenedMotion) =

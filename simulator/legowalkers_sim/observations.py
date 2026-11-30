@@ -8,7 +8,7 @@ import shutil
 
 from .archive_read import database, definition
 from .bridge import AdapterError, load_manifest, write_json
-from .evolution import ROOT, canonical, identity
+from .selection import ROOT, canonical, identity
 from .scientific_identity import (
     PROTOCOL_FIELD, ScientificContractError, scientific_signature, verify_scientific_snapshot,
     verify_scientific_sources,
@@ -190,7 +190,7 @@ def compatible_evaluation(original, target, source, *, manifest=None, target_sou
 
 
 def _compatible_evaluation(original, target, source, *, manifest, target_source, require_runtime):
-    from .evolution import evidence_invalidation
+    from .selection import evidence_invalidation
     if evidence_invalidation(original) or evidence_invalidation(target):
         return False
     target_root = Path(target_source) / "protocol-source" if target_source is not None else ROOT

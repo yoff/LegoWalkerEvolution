@@ -3,6 +3,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 import random
 import shutil
+import sys
 import threading
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
@@ -83,6 +84,44 @@ def environment(tmp_path, monkeypatch, request):
 
 def fork(store, archive):
     return store.fork(archive.directory, 1, "Interesting branch", "Test contributor")
+
+
+def test_saved_preview_binding_and_failed_refresh_are_independent_of_editor_and_admission_state(environment, monkeypatch, tmp_path):
+    from legowalkers_sim import previews
+    from legowalkers_sim.media_artifacts import candidate_source
+
+    store, archive, _, _ = environment
+    design, = archive.db.execute("SELECT design FROM births WHERE id=1").fetchone()
+    source = archive.directory / "designs" / design
+    saved = source / "assembly-render"
+    saved.mkdir()
+    (saved / "walker-v2.png").write_bytes(b"saved-preview")
+    write_json(saved / "preview-info.json", {"source": candidate_source(source / "candidate")})
+    root = fork(store, archive)
+    before = list(archive.db.iterdump())
+    original = store.state()
+    node, = original["nodes"]
+    assert node["geometry"]["preview"]["matchesCandidate"] is True
+    assert node["activities"] == [] and original["contributions"] == []
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    def fail(*args):
+        active, = store.state()["nodes"]
+        assert active["status"] == "kept"
+        assert active["activities"] == [{"kind": "assembly-preview", "status": "running", "error": None}]
+        raise AdapterError("Blender failed")
+    monkeypatch.setattr(previews, "render", fail)
+    with pytest.raises(AdapterError, match="Blender failed"):
+        store.render(root["node"], tmp_path, Path(sys.executable))
+    failed, = store.state()["nodes"]
+    assert failed["status"] == "kept" and failed["preview"]
+    assert failed["activities"] == [{"kind": "assembly-preview", "status": "failed", "error": "Blender failed"}]
+    assert failed["geometry"]["preview"]["matchesCandidate"] is True
+    monkeypatch.setattr(previews, "render", lambda *args: 0)
+    store.render(root["node"], tmp_path, Path(sys.executable))
+    retried, = store.state()["nodes"]
+    assert retried["status"] == "kept" and retried["activities"] == [
+        {"kind": "assembly-preview", "status": "complete", "error": None}]
+    assert store.state()["contributions"] == [] and list(archive.db.iterdump()) == before
 
 
 @pytest.fixture

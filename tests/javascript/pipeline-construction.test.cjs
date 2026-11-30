@@ -20,13 +20,25 @@ class Element {
 }
 const nodes = root => [root, ...root.children.flatMap(nodes)];
 const text = root => nodes(root).map(node => node.textContent).join(" ");
-function render(trace, stage = "building", animation = null, geometry = null) {
+function render(trace, stage = "building", animation = null, geometry = null, details = {}) {
   const context = vm.createContext({document: {createElement: tag => new Element(tag),
     createElementNS: (_, tag) => new Element(tag)}});
   vm.runInContext(cardCode, context);
   return context.pipelineCard({key: "proposal-3", proposal: 3, birth: 1, category: "4-feet",
-    stage, animation, geometry, history: "forest.html#proposal-3", visuals: {}, parentPreview: true, construction: trace}, "/versions/v0042/");
+    stage, animation, geometry, history: "forest.html#proposal-3", visuals: {}, parentPreview: true,
+    construction: trace, ...details}, "/versions/v0042/");
 }
+
+test("saved images do not hide failed preview refreshes or paused candidate readiness", () => {
+  const card = render(null, "paused", null, {preview: {matchesCandidate: false}}, {
+    lifecycle: "ready", parentPreview: false, visuals: {assembly: "saved.png"},
+    activities: [{kind: "assembly-preview", status: "failed", error: "Blender stopped"}]
+  });
+  assert.match(text(card), /candidate ready/);
+  assert.match(text(card), /Assembly preview failed: Blender stopped/);
+  assert.match(text(card), /different candidate files—not current geometry/);
+  assert.equal(nodes(card).find(node => node.tagName === "img").src, "/versions/v0042/saved.png");
+});
 test("planning trace exposes rejected builder attempts and correctly scoped report links", () => {
   const card = render({tracked: true, operation: "gear-reduction", counts: {
     realizationAttempts: 2, exported: 1, rejected: 1, duplicates: 0},

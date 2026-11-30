@@ -731,7 +731,10 @@ module WalkerPackaging =
                         let supportDomain prefix socket plane extras mounts bodies used =
                             activeGoal<-prefix
                             activeRule<-"forward-check-bounded-support-route-domain"
-                            let cacheKey = Realization.json (fitContext,prefix,anchors,used,extras,mounts,obstacles,shaftObstacles,bodies,socket,plane)
+                            let cacheKey = Realization.json (fitContext,prefix,anchors,used,extras,mounts,
+                                                            obstacles |> List.map (Option.map LDrawGeometry.rawBounds),
+                                                            shaftObstacles |> List.map (fun (body,bounds) -> body,Option.map LDrawGeometry.rawBounds bounds),
+                                                            bodies,socket,plane)
                             let choices () =
                                 if not(fits ground (extras @ mounts)) then
                                     RankedCandidates.create (fun _ -> ()) [[]] |> RankedCandidates.bound 8 []

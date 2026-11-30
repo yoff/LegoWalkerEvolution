@@ -15,32 +15,35 @@ module WalkerScaffold =
     let balanceForSource (request: WalkerPackagingRequest) (source: WalkerGenome) =
         request.Balance |> Option.map (fun model ->
             let original = (request.Source.Bodies |> List.collect _.Parts) @ request.Source.Mounts
-                           |> List.map (fun p -> p.Id,p) |> Map.ofList
+                           |> List.map (fun p -> PartId.ofString p.Id,p) |> Map.ofList
             let selected = (source.Bodies |> List.collect _.Parts) @ source.Mounts
-                           |> List.map (fun p -> p.Id,p) |> Map.ofList
-            // Retain measured mass factors until normalization into the unitless Vec3 API.
+                           |> List.map (fun p -> PartId.ofString p.Id,p) |> Map.ofList
+            let point raw : Point3<InstanceSpace> = LDrawGeometry.point raw
             let mass,momentX,momentY,momentZ =
                 Option.defaultValue [] model.ScaffoldComponents
                 |> List.fold (fun (total,mx,my,mz) measured ->
-                    match Map.tryFind measured.Part selected with
+                    let center = point measured.CenterLdu
+                    match Map.tryFind (PartId.ofString measured.Part) selected with
                     | None ->
                         total-measured.MassKg,
-                        mx-measured.MassKg*measured.CenterLdu.X,
-                        my-measured.MassKg*measured.CenterLdu.Y,
-                        mz-measured.MassKg*measured.CenterLdu.Z
+                        mx-measured.MassKg*Point3.x center,
+                        my-measured.MassKg*Point3.y center,
+                        mz-measured.MassKg*Point3.z center
                     | Some placed ->
-                        let previous = original[measured.Part]
-                        let offset = Vec3.subtract measured.CenterLdu previous.Position
-                        let local = Vec3.create (Vec3.dot offset previous.Rotation.X)
-                                               (Vec3.dot offset previous.Rotation.Y) (Vec3.dot offset previous.Rotation.Z)
-                        let moved = Vec3.add placed.Position (Rotation.apply placed.Rotation local)
-                        let delta = Vec3.subtract moved measured.CenterLdu
-                        total,mx+measured.MassKg*delta.X,my+measured.MassKg*delta.Y,mz+measured.MassKg*delta.Z)
-                    (model.TotalMassKg,model.TotalMassKg*model.CenterOfMassLdu.X,
-                     model.TotalMassKg*model.CenterOfMassLdu.Y,model.TotalMassKg*model.CenterOfMassLdu.Z)
+                        let previous = original[PartId.ofString measured.Part]
+                        let before : RigidTransform<PartSpace, InstanceSpace> =
+                            RigidTransform.create (point previous.Position) previous.Rotation
+                        let after : RigidTransform<PartSpace, InstanceSpace> =
+                            RigidTransform.create (point placed.Position) placed.Rotation
+                        let moved = center |> RigidTransform.inversePoint before |> RigidTransform.transformPoint after
+                        let delta = Point3.difference moved center
+                        total,mx+measured.MassKg*Displacement3.x delta,
+                        my+measured.MassKg*Displacement3.y delta,mz+measured.MassKg*Displacement3.z delta)
+                    (model.TotalMassKg,model.TotalMassKg*Point3.x (point model.CenterOfMassLdu),
+                     model.TotalMassKg*Point3.y (point model.CenterOfMassLdu),model.TotalMassKg*Point3.z (point model.CenterOfMassLdu))
             {model with TotalMassKg=mass
-                        CenterOfMassLdu=Vec3.create ((1.0/mass)*momentX) ((1.0/mass)*momentY) ((1.0/mass)*momentZ)
-                        ScaffoldComponents=model.ScaffoldComponents |> Option.map (List.filter (fun c -> selected.ContainsKey c.Part))})
+                        CenterOfMassLdu=Point3.create ((1.0/mass)*momentX) ((1.0/mass)*momentY) ((1.0/mass)*momentZ) |> LDrawGeometry.rawPoint
+                        ScaffoldComponents=model.ScaffoldComponents |> Option.map (List.filter (fun c -> selected.ContainsKey (PartId.ofString c.Part)))})
 
     let candidateOptionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =
         let ids =

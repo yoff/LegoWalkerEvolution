@@ -16,9 +16,9 @@ let assumed = inherited
               |> fun proof -> ConstructionSearch.apply proof (step "axle-shaft-4" "9L" ["scaffold"])
 let domain routes = {Bindings=["scaffold","inherited"];Goal="motor-bearing-support";Choices=routes}
 let conflict route =
-    {Feedback={Scope=scope;EvidenceSha256=Export.sha256 "defined-symbolic-conflict";Exact=true
+    {Feedback={Scope=scope;EvidenceSha256=Export.sha256 "defined-symbolic-conflict";Exact=true;Authority="local-predicate"
                Reason="symbolic-example-only";Parts=[];Bodies=[]}
-     Bindings=["scaffold","inherited";"motor-bearing-support",route];Targets=[];Focus=[]}
+     Node=ConstructionSearch.nodeId inherited;Bindings=["scaffold","inherited";"motor-bearing-support",route];Targets=[];Focus=[]}
 let constrained =
     {initial with
         Domains=[{Bindings=[];Goal="scaffold";Choices=["inherited";"shifted"]};domain ["route-a";"route-b"]]

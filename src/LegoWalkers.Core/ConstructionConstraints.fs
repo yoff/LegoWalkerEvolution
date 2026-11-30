@@ -67,7 +67,7 @@ type Z3ConstructionSolver(executable: string, scope: string) =
         info
     let solverProcess = Process.Start start
     let errors = solverProcess.StandardError.ReadToEndAsync()
-    let variables = Dictionary<string,ResizeArray<string>>()
+    let variables = Dictionary<GoalId,ResizeArray<string>>()
     let mutable registeredDomains: ConstructionDomain list = []
     let mutable registeredClauses: (string * string) list list = []
     let mutable queryNumber = 0
@@ -105,12 +105,13 @@ type Z3ConstructionSolver(executable: string, scope: string) =
     let symbol binding = "choice_"+Export.sha256(Realization.json binding)
     let declare ((goal,_) as binding) =
         let name = symbol binding
+        let goalId = GoalId.ofString goal
         let values =
-            match variables.TryGetValue goal with
+            match variables.TryGetValue goalId with
             | true,values -> values
             | _ ->
                 let values = ResizeArray<string>()
-                variables.Add(goal,values)
+                variables.Add(goalId,values)
                 values
         if not(values.Contains name) then
             write $"(declare-const {name} Bool)"
@@ -192,31 +193,31 @@ type Z3ConstructionSolver(executable: string, scope: string) =
         if proof.Scope<>scope || problem.Scope<>scope then
             invalidArg "joint-support-plan" "Joint support facts cannot cross construction scopes."
         let clauses = ConstructionSearch.conflictBindings scope conflicts
-        let goals = problem.Requirements |> List.map _.Goal |> Set.ofList
-        let sockets = problem.Sockets |> List.map (fun socket -> socket.Id,socket) |> Map.ofList
+        let goals = problem.Requirements |> List.map (_.Goal >> GoalId.ofString) |> Set.ofList
+        let sockets = problem.Sockets |> List.map (fun socket -> SocketId.ofString socket.Id,socket) |> Map.ofList
         let available =
             problem.Requirements |> List.collect (fun requirement ->
-                requirement.Choices |> List.map (fun choice -> requirement.Goal,choice.Key)) |> Set.ofList
+                requirement.Choices |> List.map (fun choice -> ConstructionBindings.key (requirement.Goal,choice.Key))) |> Set.ofList
         if goals.Count<>problem.Requirements.Length || sockets.Count<>problem.Sockets.Length
            || available.Count<>(problem.Requirements |> List.sumBy (fun requirement -> requirement.Choices.Length))
            || (problem.Requirements |> List.exists (fun requirement -> String.IsNullOrWhiteSpace requirement.Goal))
            || (problem.Requirements |> List.exists (fun requirement -> requirement.Choices |> List.exists (fun choice ->
-                String.IsNullOrWhiteSpace choice.Key || choice.Sockets |> List.exists (sockets.ContainsKey >> not))))
+                String.IsNullOrWhiteSpace choice.Key || choice.Sockets |> List.exists (SocketId.ofString >> sockets.ContainsKey >> not))))
            || (problem.Conflicts |> List.exists (fun conflict ->
-                not(available.Contains conflict.Left && available.Contains conflict.Right)))
+                not(available.Contains (ConstructionBindings.key conflict.Left) && available.Contains (ConstructionBindings.key conflict.Right))))
            || (problem.Rejections |> List.exists (fun (goal,choice,gate) ->
-                gate.Outcome<>"reject" || not(available.Contains(goal,choice)))) then
+                gate.Outcome<>"reject" || not(available.Contains(ConstructionBindings.key (goal,choice))))) then
             invalidArg "joint-support-plan" "Joint requirements need unique goals, choices, sockets and valid incompatibility references."
-        let selected = proof.Steps |> List.choose (fun step -> if goals.Contains step.Goal then Some(step.Goal,step.Choice) else None)
-        let outside = selected |> List.filter (available.Contains >> not)
+        let selected = proof.Steps |> List.choose (fun step -> if goals.Contains (GoalId.ofString step.Goal) then Some(step.Goal,step.Choice) else None)
+        let outside = selected |> List.filter (ConstructionBindings.key >> available.Contains >> not)
         if not outside.IsEmpty then
             JointInconclusive("Selected routes outside the initial bounded joint pool: "+String.concat ", " (outside |> List.map fst))
         else
             reset ()
             try
-                let fixedBindings = proof.Steps |> List.filter (fun step -> not(goals.Contains step.Goal))
+                let fixedBindings = proof.Steps |> List.filter (fun step -> not(goals.Contains (GoalId.ofString step.Goal)))
                                     |> List.map (fun step -> step.Goal,step.Choice)
-                let fixedValues = Map.ofList fixedBindings
+                let fixedValues = ConstructionBindings.ofDto fixedBindings
                 let needed = problem.Requirements |> List.map (fun requirement ->
                     let name = "need_"+Export.sha256 requirement.Goal
                     write $"(declare-const {name} Bool)"
@@ -224,12 +225,14 @@ type Z3ConstructionSolver(executable: string, scope: string) =
                     let alternatives = if names.IsEmpty then "false" else "(or "+String.concat " " names+")"
                     write $"(assert (=> {name} {alternatives}))"
                     requirement.Goal,name)
-                let socketUsers = Dictionary<string,ResizeArray<string>>()
+                let socketUsers = Dictionary<SocketId,ResizeArray<string>>()
                 for requirement in problem.Requirements do
                     for choice in requirement.Choices do
                         let name = declare(requirement.Goal,choice.Key)
                         for socketId in List.distinct choice.Sockets do
-                            if sockets[socketId].OccupiedBy |> List.exists (fun id -> not(List.contains id choice.Parts)) then
+                            let socketId = SocketId.ofString socketId
+                            let parts = choice.Parts |> List.map PartId.ofString |> Set.ofList
+                            if sockets[socketId].OccupiedBy |> List.exists (PartId.ofString >> parts.Contains >> not) then
                                 write $"(assert (not {name}))"
                             let users =
                                 match socketUsers.TryGetValue socketId with
@@ -247,18 +250,19 @@ type Z3ConstructionSolver(executable: string, scope: string) =
                             let user = users[index]
                             write $"(assert (not (and {previous} {user})))"
                             if index<users.Count-1 then
-                                let next = "occupied_"+Export.sha256 socketId+"_"+string index
+                                let next = "occupied_"+Export.sha256 (SocketId.value socketId)+"_"+string index
                                 write $"(declare-const {next} Bool)"
                                 write $"(assert (= {next} (or {previous} {user})))"
                                 previous <- next
                 for conflict in problem.Conflicts do
                     write ("(assert (not "+conjunction [conflict.Left;conflict.Right]+"))")
                 for goal,choice,_ in problem.Rejections do
-                    if not(available.Contains(goal,choice)) then invalidArg "joint-support-plan" "A rejected route is not in the joint domain."
+                    if not(available.Contains(ConstructionBindings.key (goal,choice))) then invalidArg "joint-support-plan" "A rejected route is not in the joint domain."
                     write ("(assert (not "+declare(goal,choice)+"))")
                 for bindings in clauses do
                     if bindings |> List.forall (fun ((goal,choice) as binding) ->
-                            if goals.Contains goal then available.Contains binding else Map.tryFind goal fixedValues=Some choice) then
+                            if goals.Contains (GoalId.ofString goal) then available.Contains (ConstructionBindings.key binding)
+                            else ConstructionBindings.containsDto (goal,choice) fixedValues) then
                         write ("(assert (not "+conjunction bindings+"))")
                 let assumptions = (needed |> List.map snd) @ (fixedBindings @ selected |> List.map declare)
                 let check extra =
@@ -292,17 +296,17 @@ type Z3ConstructionSolver(executable: string, scope: string) =
                         match check preferred with
                         | "unknown" -> JointInconclusive(query "(get-info :reason-unknown)")
                         | "sat" ->
-                            let names = available |> Set.toList |> List.map declare |> String.concat " "
+                            let names = available |> Set.toList |> List.map (ConstructionBindings.toDto >> declare) |> String.concat " "
                             let response = query $"(get-value ({names}))"
                             let values =
                                 Regex.Matches(response,@"\((choice_[0-9a-f]+)\s+(true|false)\)")
                                 |> Seq.cast<Match> |> Seq.map (fun entry -> entry.Groups[1].Value,entry.Groups[2].Value="true")
                                 |> Map.ofSeq
                             if values.Count<>available.Count then invalidOp "Joint planner returned an incomplete route assignment."
-                            let assignments = available |> Set.toList |> List.filter (fun binding -> values[symbol binding])
+                            let assignments = available |> Set.toList |> List.filter (fun binding -> values[symbol (ConstructionBindings.toDto binding)])
                             if assignments.Length<>goals.Count || (assignments |> List.map fst |> Set.ofList).Count<>goals.Count then
                                 invalidOp "Joint planner must select exactly one route per requirement."
-                            JointPlanned assignments
+                            JointPlanned (assignments |> List.map ConstructionBindings.toDto)
                         | response -> invalidOp $"Unexpected final joint planner response: {response}"
                 | response -> invalidOp $"Unexpected joint planner response: {response}"
             finally

@@ -97,7 +97,7 @@ RULES = [
      "Start with the source rails, bridges and grounded anchors. Rebuild the packaging, not an imaginary frame.",
      "Only explicitly obsolete parts are removed. Moving links retain their declared motion and pivot obligations.",
      "This production does not design an arbitrary new chassis or certify its strength.",
-     CORE + "WalkerConstructionTheory.fs", 'resolve proof byGoal["frame"]', "frame"),
+     CORE + "WalkerConstructionTheory.fs", 'resolve proof byGoal[GoalId.ofString "frame"]', "frame"),
     ("stock", "02", "Fit real sockets, not stretched beams", "Stock",
      "Beam → 3L | 5L | 7L | 11L",
      "The packaging support stock is 32523, 32316, 32524 and 32525. Their endpoint spans are 40, 80, 120 and 200 LDU.",

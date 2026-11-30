@@ -238,6 +238,81 @@ let ``translation affects points but not measured displacement vectors`` () =
     Assert.Equal(23.0, point.Y, 12)
     Assert.Equal(30.0, point.Z, 12)
 
+[<Fact>]
+let ``runtime frame tokens reject equal geometry from a different instance or body`` () =
+    let first = RuntimeFrame.create<InstanceSpace> ()
+    let second = RuntimeFrame.create<InstanceSpace> ()
+    let bodyA = RuntimeFrame.create<BodySpace> ()
+    let bodyB = RuntimeFrame.create<BodySpace> ()
+    let world = RuntimeFrame.create<WorldSpace> ()
+    let zero () = Point3.create 0.0<ldu> 0.0<ldu> 0.0<ldu>
+    let placement =
+        RigidTransform.create (zero ()) Rotation.identity |> OwnedTransform.declare first world
+    let local =
+        RigidTransform.create (zero ()) Rotation.identity |> OwnedTransform.declare bodyA first
+    let wrongInstance =
+        RigidTransform.create (zero ()) Rotation.identity |> OwnedTransform.declare bodyA second
+    let pose = OwnedTransform.compose placement local
+    let point = OwnedPoint3.declare bodyA (Point3.create 3.0<ldu> 4.0<ldu> 5.0<ldu>)
+    let output = OwnedTransform.transformPoint pose point |> OwnedPoint3.value |> LDrawGeometry.rawPoint
+    Assert.Equal(Vec3.create 3 4 5, output)
+    Assert.Throws<ArgumentException>(fun () -> OwnedTransform.compose placement wrongInstance |> ignore) |> ignore
+    let wrongBody = OwnedPoint3.declare bodyB (OwnedPoint3.value point)
+    Assert.Throws<ArgumentException>(fun () -> OwnedTransform.transformPoint pose wrongBody |> ignore) |> ignore
+
+[<Fact>]
+let ``previous planar frames require the producing graph or explicit geometric readmission`` () =
+    let program = crank 40
+    let graph () = Motion.compile program |> Result.defaultWith (String.concat "; " >> failwith)
+    let first,second = graph (),graph ()
+    let frame = Motion.solve first 0.3 None |> Result.defaultWith failwith
+    Assert.True((Motion.solve first 0.4 (Some frame)).IsOk)
+    Assert.True((Motion.solve second 0.4 (Some frame)).IsError)
+    Assert.True((Motion.position second frame (Motion.port "crank" "toe")).IsError)
+    let dto = {frame with MaxResidual=Double.NaN}
+    Assert.True((Motion.solve first 0.4 (Some dto)).IsError)
+    let admitted = Motion.revalidatePrevious second dto |> Result.defaultWith failwith
+    Assert.True(Double.IsFinite admitted.MaxResidual)
+    Assert.True((Motion.solve second 0.4 (Some admitted)).IsOk)
+    Assert.True((Motion.position second admitted (Motion.port "crank" "toe")).IsOk)
+    Assert.True((Motion.solve first 0.4 (Some admitted)).IsError)
+    let crank = frame.Poses["crank"]
+    let displaced = {frame with Poses=frame.Poses.Add("crank",{crank with Origin=Vec3.add crank.Origin (Vec3.create 1 0 0)})}
+    Assert.True((Motion.revalidatePrevious second displaced).IsError)
+    let ground = frame.Poses["ground"]
+    let movedGround = {frame with Poses=frame.Poses.Add("ground",{ground with Origin=Vec3.create 1 0 0})}
+    Assert.True((Motion.revalidatePrevious second movedGround).IsError)
+
+[<Fact>]
+let ``previous spatial frames require the producing hierarchy and readmission checks every projection`` () =
+    let program = example ()
+    let first,second = compiled program,compiled program
+    let frame = SpatialMotion.solve first 0.5 None |> Result.defaultWith failwith
+    Assert.True((SpatialMotion.solve first 0.6 (Some frame)).IsOk)
+    Assert.True((SpatialMotion.solve second 0.6 (Some frame)).IsError)
+    let dto = {frame with MaxResidual=Double.NaN}
+    Assert.True((SpatialMotion.solve first 0.6 (Some dto)).IsError)
+    let admitted = SpatialMotion.revalidatePrevious second dto |> Result.defaultWith failwith
+    Assert.True((SpatialMotion.solve second 0.6 (Some admitted)).IsOk)
+    Assert.True((SpatialMotion.solve first 0.6 (Some admitted)).IsError)
+    let foot = frame.Feet |> Map.keys |> Seq.head
+    Assert.True((SpatialMotion.revalidatePrevious second {dto with Feet=dto.Feet.Add(foot,Vec3.zero)}).IsError)
+    let local = frame.LocalFrames["leg-0"]
+    let wrongPhase = {local with InputAngle=local.InputAngle+0.1}
+    Assert.True((SpatialMotion.revalidatePrevious second {dto with LocalFrames=dto.LocalFrames.Add("leg-0",wrongPhase)}).IsError)
+
+[<Fact>]
+let ``inverse measured placement preserves local center under a rotated relocation`` () =
+    let before : RigidTransform<PartSpace, InstanceSpace> =
+        RigidTransform.create (Point3.create 10.0<ldu> 20.0<ldu> 30.0<ldu>) (Rotation.aroundZ (Math.PI/2.0))
+    let after : RigidTransform<PartSpace, InstanceSpace> =
+        RigidTransform.create (Point3.create -10.0<ldu> 40.0<ldu> 0.0<ldu>) Rotation.identity
+    let original : Point3<InstanceSpace> = Point3.create 6.0<ldu> 23.0<ldu> 35.0<ldu>
+    let relocated = original |> RigidTransform.inversePoint before |> RigidTransform.transformPoint after |> LDrawGeometry.rawPoint
+    Assert.Equal(-7.0, relocated.X, 12)
+    Assert.Equal(44.0, relocated.Y, 12)
+    Assert.Equal(5.0, relocated.Z, 12)
+
 let private compileGeometry source =
     let root = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__, "../.."))
     let start = ProcessStartInfo(Path.Combine(root, ".tools/dotnet/dotnet"))
@@ -272,6 +347,18 @@ let private compileGeometry source =
 [<InlineData("let bad (body: SpatialBodyId) : SpatialInstanceId = body")>]
 [<InlineData("let bad (instance: SpatialInstanceId) : SpatialTemplateId = instance")>]
 [<InlineData("let bad (foot: SpatialFootId) : SpatialBodyId = foot")>]
+[<InlineData("let bad (part: PartId) : ChoiceId = part")>]
+[<InlineData("let bad (body: BodyId) : SiteId = body")>]
+[<InlineData("let bad (socket: SocketId) : PartId = socket")>]
+[<InlineData("let bad (bindings: Map<GoalId, ChoiceId>) (choice: ChoiceId) (goal: GoalId) = ConstructionBindings.contains choice goal bindings")>]
+[<InlineData("let bad (a: Point3<InstanceSpace>) (b: Point3<WorldSpace>) = WalkerClearance.segmentDistanceMeasured a a b b")>]
+[<InlineData("let bad (a: Point3<PartSpace>) (b: Displacement3<PartSpace>) = WalkerClearance.segmentBoxDistanceMeasured a a b b")>]
+[<InlineData("let bad (t: OwnedTransform<BodySpace, WorldSpace>) (p: OwnedPoint3<WorldSpace>) = OwnedTransform.transformPoint t p")>]
+[<InlineData("let bad (t: RigidTransform<PartSpace, InstanceSpace>) (p: Point3<PartSpace>) = RigidTransform.inversePoint t p")>]
+[<InlineData("let bad (a: Point3<PartSpace>) (b: Point3<InstanceSpace>) = Bounds3.create a b")>]
+[<InlineData("let bad (d: Direction3<InstanceSpace>) = Direction3.scale 20.0 d")>]
+[<InlineData("let bad (v: Displacement3<BodySpace>) (d: Direction3<InstanceSpace>) = Direction3.projection v d")>]
+[<InlineData("let bad (t: RigidTransform<PartSpace, InstanceSpace>) (d: Direction3<InstanceSpace>) = RigidTransform.transformDirection t d")>]
 let ``compiler rejects spatial unit frame point vector and identity confusion`` source =
     let _, diagnostics = compileGeometry source
     // Interactive #quit exits successfully even after a rejected declaration.

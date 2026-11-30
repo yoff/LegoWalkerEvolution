@@ -19,6 +19,7 @@ import weakref
 import numpy as np
 
 from .bridge import AdapterError, library_fingerprint, load_manifest
+from .schema import candidate_file_names
 
 
 def _json(value):
@@ -26,11 +27,9 @@ def _json(value):
 
 
 def _files(candidate):
-    from .native_episode import _candidate_file_names
-
     candidate = Path(candidate).resolve()
     manifest = load_manifest(candidate / "manifest.json")
-    names = _candidate_file_names(candidate, manifest)
+    names = candidate_file_names(candidate, manifest)
     paths = [(name, (candidate / name).resolve()) for name in sorted(names)]
     if any(path.parent != candidate for _, path in paths):
         raise AdapterError("Admission files must remain inside their candidate directory.")

@@ -55,6 +55,17 @@ class WorkClaim:
     identifier: int
     token: str
 
+    def __post_init__(self):
+        require_identifier(self.identifier, self.kind)
+        if self.kind not in ("trial", "attempt") or not isinstance(self.token, str) or not self.token:
+            raise AdapterError("A work claim requires a simulation kind and generation token.")
+
+
+def require_identifier(value, name):
+    if type(value) is not int or value < 1:
+        raise AdapterError(f"{name} must be a positive integer identifier.")
+    return value
+
 
 @contextmanager
 def atomic(db):
@@ -150,7 +161,24 @@ def ensure_attempt_constraints(db):
     """)
 
 
+def ensure_attempt_schema(db):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS simulation_gate_rounds(
+            id INTEGER PRIMARY KEY, full_budget INTEGER NOT NULL,
+            attempt_limit INTEGER NOT NULL, created TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'running');
+        CREATE TABLE IF NOT EXISTS simulation_attempts(
+            id INTEGER PRIMARY KEY, birth INTEGER NOT NULL UNIQUE REFERENCES births(id),
+            round INTEGER NOT NULL REFERENCES simulation_gate_rounds(id), slot INTEGER NOT NULL,
+            trial INTEGER UNIQUE REFERENCES evaluations(id), status TEXT NOT NULL,
+            pid INTEGER, log TEXT, error TEXT, started TEXT NOT NULL, completed TEXT);
+    """)
+    ensure_attempt_constraints(db)
+
+
 def claim_work(db, kind, identifier, *, coordinator_pid=None):
+    if coordinator_pid is not None:
+        require_identifier(coordinator_pid, "coordinator PID")
     claim = WorkClaim(kind, identifier, uuid.uuid4().hex)
     db.execute("INSERT OR REPLACE INTO work_claims VALUES (?,?,?,?)",
                (claim.kind, claim.identifier, claim.token, coordinator_pid))
@@ -158,6 +186,7 @@ def claim_work(db, kind, identifier, *, coordinator_pid=None):
 
 
 def require_claim(db, claim, kind, identifier):
+    require_identifier(identifier, kind)
     if (not isinstance(claim, WorkClaim) or claim.kind != kind or claim.identifier != identifier
             or not db.execute("SELECT 1 FROM work_claims WHERE kind=? AND identifier=? AND token=?",
                               (kind, identifier, claim.token)).fetchone()):
@@ -165,8 +194,12 @@ def require_claim(db, claim, kind, identifier):
 
 
 def available_slots(db, round_id):
-    budget, limit = db.execute(
+    require_identifier(round_id, "simulation round")
+    row = db.execute(
         "SELECT full_budget,attempt_limit FROM simulation_gate_rounds WHERE id=?", (round_id,)).fetchone()
+    if row is None:
+        raise AdapterError("Unknown simulation gate round.")
+    budget, limit = row
     occupied = {row[0] for row in db.execute(
         "SELECT slot FROM simulation_attempts WHERE trial IS NOT NULL OR status='running'")}
     occupied.update(row[0] for row in db.execute("""
@@ -177,3 +210,19 @@ def available_slots(db, round_id):
         "SELECT slot,COUNT(*) FROM simulation_attempts WHERE round=? GROUP BY slot", (round_id,)))
     return [slot for slot in range(1, budget + 1)
             if slot not in occupied and counts.get(slot, 0) < limit]
+
+
+def attempt_summary(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='simulation_attempts'").fetchone():
+        return None
+    counts = dict(db.execute("SELECT status,COUNT(*) FROM simulation_attempts GROUP BY status"))
+    latest = db.execute("SELECT id,attempt_limit,status FROM simulation_gate_rounds ORDER BY id DESC LIMIT 1").fetchone()
+    return {"attempts": sum(counts.values()), "counts": counts,
+            "maxAttemptsPerFullSimulation": latest[1] if latest else 3,
+            "pausedAtLimit": bool(latest and latest[2] == "limit")}
+
+
+def worker_count(value):
+    if type(value) is not int or value < 1:
+        raise AdapterError("Simulation worker count must be a positive integer.")
+    return value

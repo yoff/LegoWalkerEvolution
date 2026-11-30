@@ -378,7 +378,8 @@
         const badge = document.createElement("span");
         badge.dataset.liveKey = "animation-activity";
         badge.className = `pill${animation.status === "failed" ? " bad" : ""}`;
-        const labels = {queued:"Animation queued", rendering:"Animation rendering",
+        const labels = {queued:"Animation queued", rendering:"Animation rendering", running:"Animation rendering",
+            paused:"Animation paused",
             complete:"Animation ready", failed:"Animation rendering failed"};
         badge.textContent = labels[animation.status] || `Animation: ${animation.status}`;
         badge.title = animation.error || "Animation activity is independent of evaluation and qualification.";
@@ -398,12 +399,24 @@
         const description = document.createElement("p");
         description.className = "muted";
         description.textContent = `${item.category} · ${item.stage}${item.pid ? ` · process ${item.pid}` : ""}`;
+        if (item.stage === "paused" && item.lifecycle)
+            description.textContent += ` · candidate ${item.lifecycle}`;
         card.append(heading, description);
-        if (item.animation) {
+        const animation = item.activities?.find(activity => activity.kind === "animation") || item.animation;
+        const preview = item.activities?.find(activity => activity.kind === "assembly-preview");
+        if (animation) {
             const activity = document.createElement("p");
             activity.dataset.liveKey = "animation-status";
-            activity.append(animationBadge(item.animation));
-            if (item.animation.error) activity.append(` ${item.animation.error}`);
+            activity.append(animationBadge(animation));
+            if (animation.error) activity.append(` ${animation.error}`);
+            card.append(activity);
+        }
+        if (preview) {
+            const activity = document.createElement("p");
+            activity.dataset.liveKey = "preview-activity";
+            activity.className = preview.status === "failed" ? "bad" : "muted";
+            const labels = {queued:"queued", running:"rendering", paused:"paused", complete:"ready", failed:"failed"};
+            activity.textContent = `Assembly preview ${labels[preview.status] || preview.status}${preview.error ? `: ${preview.error}` : ""}.`;
             card.append(activity);
         }
         if (item.repairs?.length) {
@@ -457,7 +470,18 @@
             visuals.textContent = "Preview unavailable; design files remain linked from the birth page.";
         }
         card.append(visuals);
-        if (!item.parentPreview && !item.visuals.assembly) {
+        const artifact = item.geometry?.preview;
+        if (item.visuals.assembly && artifact && "matchesCandidate" in artifact) {
+            const note = document.createElement("p");
+            note.dataset.liveKey = "saved-media-provenance";
+            note.textContent = artifact.matchesCandidate === true
+                ? "Saved media matches the saved candidate files—not construction-proof or admission evidence."
+                : artifact.matchesCandidate === false
+                    ? "Saved media belongs to different candidate files—not current geometry."
+                    : "Legacy saved media without a candidate source binding—not asserted to be current geometry.";
+            card.append(note);
+        }
+        if (!preview && !item.parentPreview && !item.visuals.assembly) {
             const note = document.createElement("p");
             note.className = item.previewError ? "bad" : "muted";
             note.textContent = item.previewError ? `Assembly preview failed: ${item.previewError}`
@@ -657,7 +681,10 @@
                 const line = document.createElement("p");
                 const video = document.createElement("a");
                 video.href = item.prefix + item.video;
-                video.textContent = "Recorded simulation animation";
+                const artifact = item.geometry?.animation;
+                video.textContent = artifact?.matchesCandidate === true
+                    && artifact.evaluation?.trial === item.trial ? `Saved-pose animation from trial ${item.trial}; not qualification evidence`
+                    : "Saved animation—not source-bound to this result";
                 line.append(video);
                 card.append(line);
             }
@@ -960,7 +987,9 @@
                 const entry = document.createElement("li");
                 const video = document.createElement("a");
                 video.href = item.video;
-                video.textContent = `Trial ${item.trial} animation`;
+                video.textContent = item.artifact?.matchesCandidate === true
+                    && item.artifact.evaluation?.trial === item.trial ? `Saved-pose animation from trial ${item.trial}`
+                    : `Saved animation—not source-bound to trial ${item.trial}`;
                 const history = document.createElement("a");
                 history.href = item.history;
                 history.textContent = "Result and lineage";

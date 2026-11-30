@@ -2,6 +2,17 @@ namespace LegoWalkers
 
 open System
 
+/// DTO bindings become distinct goal/choice identities before lookup or conflict matching.
+module ConstructionBindings =
+    let key (goal,choice) = GoalId.ofString goal,ChoiceId.ofString choice
+    let toDto (goal,choice) = GoalId.value goal,ChoiceId.value choice
+    let ofDto bindings : Map<GoalId, ChoiceId> =
+        bindings |> List.map key |> Map.ofList
+    let contains (goal: GoalId) (choice: ChoiceId) (bindings: Map<GoalId, ChoiceId>) =
+        Map.tryFind goal bindings = Some choice
+    let containsDto (goal,choice) bindings =
+        contains (GoalId.ofString goal) (ChoiceId.ofString choice) bindings
+
 type RankedCandidates<'candidate> = private {
     OrderedCandidates: 'candidate list
     SourceEnumerationComplete: bool
@@ -324,11 +335,11 @@ module ConstructionSearch =
     let minimizeFiniteConflict maximumChecks bindings domains rejects =
         require (maximumChecks>=0 && not(List.isEmpty bindings) && distinct (List.map fst bindings))
                 "Conflict reduction needs distinct bindings and a nonnegative check budget."
-        let original = Map.ofList bindings
+        let original = ConstructionBindings.ofDto bindings
         require (distinct (List.map fst domains)
                  && (domains |> List.forall (fun (goal,choices) ->
-                     original.ContainsKey goal && not(List.isEmpty choices) && distinct choices
-                     && List.contains original[goal] choices)))
+                     original.ContainsKey (GoalId.ofString goal) && not(List.isEmpty choices) && distinct choices
+                     && List.contains (ChoiceId.value original[GoalId.ofString goal]) choices)))
                 "Every finite domain must contain its current binding and distinct alternatives."
         let mutable checks = 0
         let mutable interrupted = false
@@ -342,10 +353,11 @@ module ConstructionSearch =
                 else count*choices.Length) 1
             if not interrupted && count<=budget then
                 let assignments = proposed |> List.fold (fun assignments (goal,choices) ->
-                    assignments |> List.collect (fun values -> choices |> List.map (fun choice -> Map.add goal choice values))) [Map.empty]
+                    assignments |> List.collect (fun values -> choices |> List.map (fun choice ->
+                        Map.add (GoalId.ofString goal) (ChoiceId.ofString choice) values))) [Map.empty]
                 let allRejected = assignments |> List.forall (fun values ->
                     let assignment = bindings |> List.map (fun (goal,choice) ->
-                        goal,Map.tryFind goal values |> Option.defaultValue choice)
+                        goal,Map.tryFind (GoalId.ofString goal) values |> Option.map ChoiceId.value |> Option.defaultValue choice)
                     match rejects assignment with
                     | Some rejected -> checks<-checks+1;rejected
                     | None -> interrupted<-true;false)
@@ -356,18 +368,18 @@ module ConstructionSearch =
 
     let minimizeCoveredConflict maximumChecks bindings domains clauses =
         minimizeFiniteConflict maximumChecks bindings domains (fun assignment ->
-            let values = Map.ofList assignment
+            let values = ConstructionBindings.ofDto assignment
             Some(clauses |> List.exists (fun clause ->
                 not(List.isEmpty clause)
-                && clause |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice))))
+                && clause |> List.forall (fun binding -> ConstructionBindings.containsDto binding values))))
 
     let validate (proof: ConstructionProof) =
         require (nonempty proof.Scope && distinct (proof.Goals |> List.map _.Id)) "Scope and unique goal IDs are required."
-        let goals = proof.Goals |> List.map (fun g -> g.Id,g) |> Map.ofList
+        let goals = proof.Goals |> List.map (fun g -> GoalId.ofString g.Id,g) |> Map.ofList
         for goal in proof.Goals do
             require (nonempty goal.Id && nonempty goal.Kind && nonempty goal.Subject && distinct goal.Requires
                      && not(List.contains goal.Id goal.Requires)
-                     && (goal.Requires |> List.forall goals.ContainsKey)) "Goals require valid, distinct prerequisite goals."
+                     && (goal.Requires |> List.forall (GoalId.ofString >> goals.ContainsKey))) "Goals require valid, distinct prerequisite goals."
         let mutable remaining = proof.Goals
         let mutable resolved = Set.empty
         while not remaining.IsEmpty do
@@ -379,30 +391,30 @@ module ConstructionSearch =
         let mutable produced = Set.empty
         let mutable producers = Map.empty
         for step in proof.Steps do
-            require (goals.ContainsKey step.Goal && not(assigned.Contains step.Goal)) "Each step must discharge one existing open goal."
+            require (goals.ContainsKey (GoalId.ofString step.Goal) && not(assigned.Contains step.Goal)) "Each step must discharge one existing open goal."
             require (nonempty step.Rule && nonempty step.Choice && Double.IsFinite step.Cost && step.Cost>=0.0)
                     "Production choices require finite nonnegative costs and stable rule/choice IDs."
             require (distinct step.Dependencies && (step.Dependencies |> List.forall assigned.Contains))
                     "Production dependencies must refer to earlier steps."
-            require (goals[step.Goal].Requires |> List.forall (fun g -> List.contains g step.Dependencies))
+            require (goals[GoalId.ofString step.Goal].Requires |> List.forall (fun g -> List.contains g step.Dependencies))
                     "Every prerequisite must be recorded as a production dependency."
             require (distinct step.Parts && (step.Parts |> List.forall nonempty)
-                     && (step.Parts |> List.forall (produced.Contains >> not))) "Every physical part requires one unique producing step."
+                     && (step.Parts |> List.forall (PartId.ofString >> produced.Contains >> not))) "Every physical part requires one unique producing step."
             require (distinct step.Bodies && (step.Bodies |> List.forall nonempty)
-                     && distinct step.Introduced && (step.Introduced |> List.forall goals.ContainsKey))
+                     && distinct step.Introduced && (step.Introduced |> List.forall (GoalId.ofString >> goals.ContainsKey)))
                     "Body provenance and introduced obligation IDs must be valid."
             for bond in step.Bonds do
                 require (bond.PartA<>bond.PartB && bond.Connector<>bond.PartA && bond.Connector<>bond.PartB
-                         && ([bond.Connector;bond.PartA;bond.PartB] |> List.forall produced.Contains))
+                         && ([bond.Connector;bond.PartA;bond.PartB] |> List.forall (PartId.ofString >> produced.Contains)))
                         "Connection witnesses must reference distinct, previously produced parts."
                 require (([bond.PositionA;bond.PositionB;bond.AxisA;bond.AxisB] |> List.forall Vec3.finite)
                          && ([bond.AxisA;bond.AxisB] |> List.forall (fun axis -> abs(Vec3.length axis-1.0)<1e-8)))
                         "Connection witnesses require finite port positions and unit axes."
-                require ([bond.Connector;bond.PartA;bond.PartB] |> List.forall (fun id -> List.contains producers[id] step.Dependencies))
+                require ([bond.Connector;bond.PartA;bond.PartB] |> List.forall (fun id -> List.contains (GoalId.value producers[PartId.ofString id]) step.Dependencies))
                         "Connection witnesses must depend on every referenced part producer."
             assigned <- assigned.Add step.Goal
-            produced <- Set.union produced (Set.ofList step.Parts)
-            producers <- step.Parts |> List.fold (fun known id -> Map.add id step.Goal known) producers
+            produced <- Set.union produced (step.Parts |> List.map PartId.ofString |> Set.ofList)
+            producers <- step.Parts |> List.fold (fun known id -> Map.add (PartId.ofString id) (GoalId.ofString step.Goal) known) producers
         proof
 
     let openGoals proof =
@@ -419,9 +431,9 @@ module ConstructionSearch =
         validate next
 
     let private forbidden (knowledge: ConstructionKnowledge) proof =
-        let values = proof.Steps |> List.map (fun s -> s.Goal,s.Choice) |> Map.ofList
+        let values = proof.Steps |> List.map (fun s -> s.Goal,s.Choice) |> ConstructionBindings.ofDto
         conflictBindings proof.Scope knowledge.Conflicts |> List.exists (fun bindings ->
-            bindings |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice))
+            bindings |> List.forall (fun binding -> ConstructionBindings.containsDto binding values))
 
     let create scope goals maximumStates maximumFrontier =
         require (maximumStates>=1 && maximumStates<=16384 && maximumFrontier>=1 && maximumFrontier<=1024)
@@ -473,9 +485,9 @@ module ConstructionSearch =
     let private selectAdvisory state =
         if state.Advisories.IsEmpty then state else
         let penalty (proof: ConstructionProof) =
-            let values = proof.Steps |> List.map (fun step -> step.Goal,step.Choice) |> Map.ofList
+            let values = proof.Steps |> List.map (fun step -> step.Goal,step.Choice) |> ConstructionBindings.ofDto
             state.Advisories |> List.filter (fun advisory ->
-                advisory.Bindings |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice)) |> List.length
+                advisory.Bindings |> List.forall (fun binding -> ConstructionBindings.containsDto binding values)) |> List.length
         let pending = state.Frontier @ state.Deferred
         let selected = pending |> List.minBy penalty
         if nodeId selected=nodeId state.Frontier.Head then state else
@@ -641,8 +653,8 @@ module ConstructionSearch =
                 state <- {state with Pruned=state.Pruned+1}
             elif (match verdict with Inconsistent _ -> true | _ -> false) then
                 let bindings = match verdict with Inconsistent bindings -> bindings | _ -> []
-                let values = proof.Steps |> List.map (fun step -> step.Goal,step.Choice) |> Map.ofList
-                require (distinct bindings && (bindings |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice)))
+                let values = proof.Steps |> List.map (fun step -> step.Goal,step.Choice) |> ConstructionBindings.ofDto
+                require (distinct bindings && (bindings |> List.forall (fun binding -> ConstructionBindings.containsDto binding values)))
                         "Constraint explanations must name assumptions in the current proof."
                 let gate = {Gate="construction-constraints";Outcome="reject";Code="bounded-domain-inconsistent"
                             Diagnostics=["Registered finite domains and exact scoped conflicts exclude this partial proof; not a proof of physical impossibility."]}
@@ -656,9 +668,9 @@ module ConstructionSearch =
                 let expansion = expand proof facts
                 observe state proof (Some expansion)
                 let recordAdvice advisory =
-                    let values = proof.Steps |> List.map (fun step -> step.Goal,step.Choice) |> Map.ofList
+                    let values = proof.Steps |> List.map (fun step -> step.Goal,step.Choice) |> ConstructionBindings.ofDto
                     require (nonempty advisory.Reason && not advisory.Bindings.IsEmpty && distinct advisory.Bindings
-                             && (advisory.Bindings |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice)))
+                             && (advisory.Bindings |> List.forall (fun binding -> ConstructionBindings.containsDto binding values)))
                             "Scheduling advice must explain selected proof bindings."
                     state <- {state with Advisories=List.distinct(state.Advisories @ [advisory])}
                 let expansion =
@@ -675,8 +687,8 @@ module ConstructionSearch =
                     let finite = match expansion with FiniteDomainBlocked _ -> true | _ -> false
                     require (gate.Outcome="reject" && (finite || not bindings.IsEmpty) && distinct bindings)
                             "A local conflict requires rejection and nonempty distinct causal bindings."
-                    let values = proof.Steps |> List.map (fun s -> s.Goal,s.Choice) |> Map.ofList
-                    require (bindings |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice))
+                    let values = proof.Steps |> List.map (fun s -> s.Goal,s.Choice) |> ConstructionBindings.ofDto
+                    require (bindings |> List.forall (fun binding -> ConstructionBindings.containsDto binding values))
                             "Local conflict bindings must name decisions in the current proof."
                     let feedback =
                         {Scope=proof.Scope;EvidenceSha256=Export.sha256(Realization.json (gate,bindings))

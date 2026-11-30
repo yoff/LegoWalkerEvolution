@@ -99,9 +99,9 @@ module WalkerRealization =
             for mount in g.Mounts do
                 if (Catalog.get mount.Part).Connector <> Some FrictionPin then
                     reject "Rigid attachments must use catalog friction pins; articulated connectors belong to pivot choices."
-            let byId = parts |> List.map (fun p -> p.Id, p) |> Map.ofList
+            let byId = parts |> List.map (fun p -> PartId.ofString p.Id, p) |> Map.ofList
             for id, expected in ["payload-battery", "58119.dat"; "payload-receiver", "58123.dat"; g.MotorPart, "58121.dat"] do
-                match Map.tryFind id byId with
+                match Map.tryFind (PartId.ofString id) byId with
                 | Some p when p.Part = expected && p.Body = Some ground.Id -> ()
                 | _ -> reject $"Required chassis hardware {id} must be an actual {expected} part."
             if parts |> List.filter (fun p -> p.Part = "58121.dat") |> List.length <> 1 then
@@ -156,20 +156,20 @@ module WalkerRealization =
                 match joints |> List.filter (fun j -> Set.ofList [j.BodyA; j.BodyB] = Set.ofList [ground.Id; s.Program.Motor.Body]) with
                 | [j] -> j
                 | _ -> reject "The motor needs one chassis bearing on the input body."
-            if (Catalog.get byId[input.Connector].Part).Connector <> Some Axle then reject "The motor input must use an axle."
+            if (Catalog.get byId[PartId.ofString input.Connector].Part).Connector <> Some Axle then reject "The motor input must use an axle."
             let logicalFeet = ResizeArray<string * string>()
             let feet, paths =
                 [for f in s.Program.Feet do
                     let choice = g.Feet |> List.find (fun c -> c.Foot = f.Id)
                     let primary =
-                        Map.tryFind choice.Part byId
+                        Map.tryFind (PartId.ofString choice.Part) byId
                         |> Option.defaultWith (fun () -> reject $"Missing primary foot part {choice.Part}.")
                     let contacts = WalkerFootChoice.contacts choice
                     if contacts.Length>2 || (contacts |> List.map _.Part |> Set.ofList |> Set.count)<>contacts.Length then
                         reject "A logical foot permits one primary surface and one distinct parallel inner sole."
                     for contactIndex,contact in contacts |> List.indexed do
                       let source =
-                        match Map.tryFind contact.Part byId with
+                        match Map.tryFind (PartId.ofString contact.Part) byId with
                         | Some p when p.Body=Some f.Port.Body && Double.IsFinite choice.Depth -> p
                         | _ -> reject "Foot choices must identify an actual part on their output body and a finite depth."
                       if not (Double.IsFinite contact.Depth) then reject "Foot contact depths must be finite."

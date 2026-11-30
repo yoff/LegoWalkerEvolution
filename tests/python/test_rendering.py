@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 import signal
 import sqlite3
@@ -33,10 +34,13 @@ def add_trial(directory, *, seed=42, poses=True):
         archive.finish(trial, result())
         candidate = directory / "designs" / design / "candidate"
         candidate.mkdir(parents=True, exist_ok=True)
+        (candidate / "manifest.json").write_text("{}")
+        (candidate / "model.ldr").write_text("0 Test model\n")
         evaluation = directory / "evaluations" / f"{trial:04d}"
         evaluation.mkdir(parents=True, exist_ok=True)
         if poses:
             (evaluation / "poses.json").write_text("{}")
+        (evaluation / "result.json").write_text(json.dumps(result()))
         return trial, design
     finally:
         archive.db.close()
@@ -180,6 +184,10 @@ def test_trial_requires_real_outputs_and_passes_the_saved_evaluation(campaign, m
         target.mkdir()
         (target / "walker-v2.png").write_bytes(b"image")
         (target / "walker-v2-anchored.mp4").write_bytes(b"video")
+        from legowalkers_sim.media_artifacts import candidate_source, evaluation_source
+        (target / "render-info.json").write_text(json.dumps({
+            "source": candidate_source(target.parent / "candidate"),
+            "evaluation": evaluation_source(archive.directory, trial)}))
     monkeypatch.setattr(rendering, "render_representative", render)
     rendering.render_trial(campaign.directory, campaign.library, campaign.blender, trial)
     assert seen == [(trial, design, campaign.blender)]
@@ -187,6 +195,67 @@ def test_trial_requires_real_outputs_and_passes_the_saved_evaluation(campaign, m
     monkeypatch.setattr(rendering, "render_representative", lambda *args: None)
     with pytest.raises(AdapterError, match="no complete animation"):
         rendering.render_trial(campaign.directory, campaign.library, campaign.blender, trial)
+
+
+def test_animation_artifacts_bind_each_trial_and_exact_saved_inputs_without_replaying(campaign, monkeypatch):
+    from legowalkers_sim.media_artifacts import animation_directory, animation_matches
+
+    trial, design = add_trial(campaign.directory)
+    archive = Archive(campaign.directory)
+    archive.library = campaign.library
+    before = snapshot(campaign.directory)
+    commands = []
+    def run(command, **options):
+        commands.append(command)
+        assets = Path(command[command.index("--assets") + 1])
+        assets.mkdir(parents=True, exist_ok=True)
+        (assets / "walker-v2.png").write_bytes(b"image")
+        (assets / "walker-v2-anchored.mp4").write_bytes(f"video-{len(commands)}".encode())
+    monkeypatch.setattr(rendering.subprocess, "run", run)
+    try:
+        row, = archive.outcomes()
+        rendering.render_representative(archive, row, campaign.blender)
+        first = animation_directory(campaign.directory, design, trial)
+        first_video = (first / "walker-v2-anchored.mp4").read_bytes()
+        assert animation_matches(campaign.directory, design, trial)
+        rendering.render_representative(archive, row, campaign.blender)
+        assert len(commands) == 3
+        other = campaign.directory / "evaluations" / f"{trial + 1:04d}"
+        other.mkdir()
+        (other / "poses.json").write_text('{"different":true}')
+        (other / "result.json").write_text("{}")
+        assert not animation_matches(campaign.directory, design, trial + 1)
+        rendering.render_representative(archive, {**row, "id": trial + 1}, campaign.blender)
+        assert len(commands) == 6 and animation_matches(campaign.directory, design, trial + 1)
+        assert (first / "walker-v2-anchored.mp4").read_bytes() == first_video
+        assert all("prepare" in command or "--mode" in command for command in commands)
+        assert snapshot(campaign.directory) == before
+    finally:
+        archive.db.close()
+
+
+def test_failed_refresh_retains_old_animation_but_cannot_complete_a_different_trace(campaign, monkeypatch):
+    from legowalkers_sim.media_artifacts import candidate_source, evaluation_source
+
+    trial, design = add_trial(campaign.directory)
+    root = campaign.directory / "designs" / design
+    legacy = root / "render"
+    legacy.mkdir()
+    (legacy / "walker-v2.png").write_bytes(b"old-image")
+    (legacy / "walker-v2-anchored.mp4").write_bytes(b"old-video")
+    (legacy / "render-info.json").write_text(json.dumps({
+        "source": candidate_source(root / "candidate"),
+        "evaluation": evaluation_source(campaign.directory, trial)}))
+    (campaign.directory / "evaluations" / f"{trial:04d}" / "poses.json").write_text('{"changed":true}')
+    def fail(*args, **kwargs):
+        raise rendering.subprocess.CalledProcessError(2, "blender")
+    monkeypatch.setattr(rendering.subprocess, "run", fail)
+    before = snapshot(campaign.directory)
+    with pytest.raises(AdapterError, match="no complete animation"):
+        rendering.render_trial(campaign.directory, campaign.library, campaign.blender, trial)
+    assert (legacy / "walker-v2-anchored.mp4").read_bytes() == b"old-video"
+    assert not list(root.glob("render-pending-*"))
+    assert snapshot(campaign.directory) == before
 
 
 def test_worker_watches_for_new_trials_publishes_and_keeps_budget_unchanged(campaign, monkeypatch):

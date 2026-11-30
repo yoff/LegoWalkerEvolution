@@ -22,12 +22,19 @@ type MotionFrame = { InputAngle: float; Poses: Map<string, MotionPose>; MaxResid
 type CompiledMotion = private {
     Program: MotionProgram
     Moving: MotionBody array
-    Offsets: Map<string, int>
-    Bodies: Map<string, MotionBody>
-    Sites: Map<MotionPort, Vec3>
+    Offsets: Map<BodyId, int>
+    Bodies: Map<BodyId, MotionBody>
+    Sites: Map<BodyId * SiteId, OwnedPoint3<BodySpace>>
+    BodyFrames: Map<BodyId, RuntimeFrame<BodySpace>>
+    InstanceFrame: RuntimeFrame<InstanceSpace>
 }
 
 module Motion =
+    let private frameOwners = System.Runtime.CompilerServices.ConditionalWeakTable<MotionFrame, RuntimeFrame<InstanceSpace>>()
+    let private ownsFrame graph frame =
+        match frameOwners.TryGetValue frame with
+        | true,owner -> owner = graph.InstanceFrame
+        | _ -> false
     let maximumFeet = 6
     let footCount (program: MotionProgram) = program.Feet.Length
     let private planar p = Vec3.finite p && abs p.Z < 1e-10
@@ -44,8 +51,12 @@ module Motion =
         { Input = input; Output = output; Ratio = ratio; Phase = phase }
     let foot id body site radius : MotionFoot = { Id = id; Port = port body site; Radius = radius }
 
+    let private portKey (port: MotionPort) = BodyId.ofString port.Body, SiteId.ofString port.Site
+    let private typedPose (pose: MotionPose) : RigidTransform<BodySpace, InstanceSpace> =
+        RigidTransform.create (LDrawGeometry.point pose.Origin) (Rotation.aroundZ pose.Angle)
+
     let transform (pose: MotionPose) (local: Vec3) =
-        Vec3.add pose.Origin (Rotation.apply (Rotation.aroundZ pose.Angle) local)
+        RigidTransform.transformPoint (typedPose pose) (LDrawGeometry.point local) |> LDrawGeometry.rawPoint
 
     let compile (program: MotionProgram) =
         let bodyIds = program.Bodies |> List.map _.Id
@@ -113,14 +124,22 @@ module Motion =
                 let equations = 2*program.Hinges.Length + 1 + program.Transmissions.Length
                 if equations < 3*moving.Length then Error ["Mechanism is underconstrained after prescribing its single motor input."]
                 else
-                    Ok { Program = program; Moving = moving; Bodies = bodies; Sites = sites
-                         Offsets = moving |> Array.mapi (fun i b -> b.Id, 3*i) |> Map.ofArray }
+                    let bodyFrames =
+                        program.Bodies |> List.map (fun b -> BodyId.ofString b.Id,RuntimeFrame.create<BodySpace> ()) |> Map.ofList
+                    Ok { Program = program; Moving = moving
+                         Bodies = bodies |> Map.toList |> List.map (fun (id,b) -> BodyId.ofString id,b) |> Map.ofList
+                         Sites = sites |> Map.toList |> List.map (fun (port,p) ->
+                             portKey port,LDrawGeometry.point p |> OwnedPoint3.declare bodyFrames[BodyId.ofString port.Body]) |> Map.ofList
+                         BodyFrames = bodyFrames
+                         InstanceFrame = RuntimeFrame.create<InstanceSpace> ()
+                         Offsets = moving |> Array.mapi (fun i b -> BodyId.ofString b.Id, 3*i) |> Map.ofArray }
 
     let private poses graph (x: float array) =
         graph.Bodies |> Map.map (fun id body ->
             match Map.tryFind id graph.Offsets with
             | None -> body.Initial
             | Some i -> { Origin = Vec3.create x[i] x[i+1] 0; Angle = x[i+2] })
+        |> Map.toList |> List.map (fun (id,pose) -> BodyId.value id,pose) |> Map.ofList
 
     let private equations graph input x =
         let current = poses graph x
@@ -129,17 +148,21 @@ module Motion =
         let jacobian = Array2D.zeroCreate rows x.Length
         let endpoint row sign (port: MotionPort) =
             let pose = current[port.Body]
-            let local = graph.Sites[port]
-            let offset = Rotation.apply (Rotation.aroundZ pose.Angle) local
-            let world = Vec3.add pose.Origin offset
-            residual[row] <- residual[row] + sign*world.X
-            residual[row+1] <- residual[row+1] + sign*world.Y
-            match Map.tryFind port.Body graph.Offsets with
+            let local = graph.Sites[portKey port]
+            let rotation : RigidTransform<BodySpace, InstanceSpace> =
+                RigidTransform.create (Point3.create 0.0<ldu> 0.0<ldu> 0.0<ldu>) (Rotation.aroundZ pose.Angle)
+            let offset = RigidTransform.transformDisplacement rotation (Point3.difference (OwnedPoint3.value local) (Point3.create 0.0<ldu> 0.0<ldu> 0.0<ldu>))
+            let placement = typedPose pose |> OwnedTransform.declare graph.BodyFrames[BodyId.ofString port.Body] graph.InstanceFrame
+            let world = OwnedTransform.transformPoint placement local |> OwnedPoint3.value
+            // The nonlinear solver stores mixed translational/angular rows as dimensionless numerical arrays.
+            residual[row] <- residual[row] + sign*float (Point3.x world)
+            residual[row+1] <- residual[row+1] + sign*float (Point3.y world)
+            match Map.tryFind (BodyId.ofString port.Body) graph.Offsets with
             | Some i ->
                 jacobian[row,i] <- jacobian[row,i] + sign
                 jacobian[row+1,i+1] <- jacobian[row+1,i+1] + sign
-                jacobian[row,i+2] <- jacobian[row,i+2] - sign*offset.Y
-                jacobian[row+1,i+2] <- jacobian[row+1,i+2] + sign*offset.X
+                jacobian[row,i+2] <- jacobian[row,i+2] - sign*float (Displacement3.y offset)
+                jacobian[row+1,i+2] <- jacobian[row+1,i+2] + sign*float (Displacement3.x offset)
             | None -> ()
         for index, hinge in graph.Program.Hinges |> List.indexed do
             endpoint (2*index) 1.0 hinge.A
@@ -147,12 +170,12 @@ module Motion =
         let motorRow = 2*graph.Program.Hinges.Length
         let motor = graph.Program.Motor
         residual[motorRow] <- angleScale*(current[motor.Body].Angle - input - motor.Phase)
-        jacobian[motorRow,graph.Offsets[motor.Body]+2] <- angleScale
+        jacobian[motorRow,graph.Offsets[BodyId.ofString motor.Body]+2] <- angleScale
         for index, gear in graph.Program.Transmissions |> List.indexed do
             let row = motorRow + 1 + index
             residual[row] <- angleScale*(current[gear.Output].Angle - gear.Ratio*current[gear.Input].Angle - gear.Phase)
-            jacobian[row,graph.Offsets[gear.Output]+2] <- angleScale
-            jacobian[row,graph.Offsets[gear.Input]+2] <- -angleScale*gear.Ratio
+            jacobian[row,graph.Offsets[BodyId.ofString gear.Output]+2] <- angleScale
+            jacobian[row,graph.Offsets[BodyId.ofString gear.Input]+2] <- -angleScale*gear.Ratio
         residual, jacobian
 
     let private rank (matrix: float[,]) =
@@ -248,13 +271,15 @@ module Motion =
 
     let solve graph angle previous =
         if not (Double.IsFinite angle) then Error "Motor angle must be finite."
+        elif previous |> Option.exists (ownsFrame graph >> not) then
+            Error "Previous frame was not produced by this compiled mechanism; explicitly revalidate imported state first."
         else
-            let initial = graph.Bodies |> Map.map (fun _ body -> body.Initial)
+            let initial = graph.Bodies |> Map.toList |> List.map (fun (id,body) -> BodyId.value id,body.Initial) |> Map.ofList
             let startAngle, start =
                 match previous with
                 | Some frame -> frame.InputAngle, frame.Poses
                 | None -> initial[graph.Program.Motor.Body].Angle - graph.Program.Motor.Phase, initial
-            if (Set.ofSeq start.Keys <> Set.ofSeq graph.Bodies.Keys
+            if (start.Keys |> Seq.map BodyId.ofString |> Set.ofSeq <> Set.ofSeq graph.Bodies.Keys
                 || start |> Map.exists (fun _ p -> not (planar p.Origin && Double.IsFinite p.Angle))
                 || not (Double.IsFinite startAngle)) then Error "Previous frame does not match this mechanism."
             elif abs (angle-startAngle) > 8.0*Math.PI then Error "Sample a long motion in increments of at most four motor turns."
@@ -269,12 +294,36 @@ module Motion =
                         frame <- solveAt graph input (coordinates graph current.Poses)
                     | Error _ -> ()
                     index <- index+1
-                frame
+                frame |> Result.map (fun solved ->
+                    frameOwners.Add(solved,graph.InstanceFrame)
+                    solved)
+
+    /// Explicit DTO admission: verify the supplied branch against this compiled program, without trusting stored residuals.
+    let revalidatePrevious graph (frame: MotionFrame) =
+        if not (Double.IsFinite frame.InputAngle)
+           || (frame.Poses.Keys |> Seq.map BodyId.ofString |> Set.ofSeq) <> Set.ofSeq graph.Bodies.Keys
+           || (frame.Poses |> Map.exists (fun _ p -> not (planar p.Origin && Double.IsFinite p.Angle)))
+           || (graph.Bodies |> Map.exists (fun id body -> body.Grounded && frame.Poses[BodyId.value id] <> body.Initial)) then
+            Error "Imported previous frame does not match this mechanism."
+        else
+            let x = coordinates graph frame.Poses
+            let residual,jacobian = equations graph frame.InputAngle x
+            if residual |> Array.exists (fun value -> not (Double.IsFinite value) || abs value > tolerance)
+               || rank jacobian < x.Length then
+                Error "Imported previous frame does not satisfy this mechanism."
+            else
+                let admitted = {frame with MaxResidual=residual |> Array.map abs |> Array.max}
+                frameOwners.Add(admitted,graph.InstanceFrame)
+                Ok admitted
 
     let position graph frame port =
-        match Map.tryFind port graph.Sites, Map.tryFind port.Body frame.Poses with
-        | Some local, Some pose -> Ok (transform pose local)
-        | _ -> Error $"Missing motion port {port}."
+        if not (ownsFrame graph frame) then Error "Motion port evaluation requires a frame admitted by this compiled mechanism."
+        else
+            match Map.tryFind (portKey port) graph.Sites, Map.tryFind port.Body frame.Poses with
+            | Some local, Some pose ->
+                let placement = typedPose pose |> OwnedTransform.declare graph.BodyFrames[BodyId.ofString port.Body] graph.InstanceFrame
+                Ok (OwnedTransform.transformPoint placement local |> OwnedPoint3.value |> LDrawGeometry.rawPoint)
+            | _ -> Error $"Missing motion port {port}."
 
     let sample graph angles =
         let frames = ResizeArray<MotionFrame>()
@@ -299,27 +348,30 @@ module Motion =
             Error "Dyad link lengths must be positive and finite."
         elif branch <> 1 && branch <> -1 then Error "Dyad assembly branch must be +1 or -1."
         else
+            let lengthA,lengthB = lengthA*1.0<ldu>,lengthB*1.0<ldu>
             match compile program with
             | Error errors -> Error (String.concat "; " errors)
             | Ok graph ->
-                let start = graph.Bodies[program.Motor.Body].Initial.Angle-program.Motor.Phase
+                let start = graph.Bodies[BodyId.ofString program.Motor.Body].Initial.Angle-program.Motor.Phase
                 match solve graph start None with
                 | Error error -> Error error
                 | Ok frame ->
                     match position graph frame a, position graph frame b with
                     | Ok pa, Ok pb ->
-                        let delta = Vec3.subtract pb pa
-                        let distance = Vec3.length delta
-                        if distance < 1e-9 || distance >= lengthA+lengthB-1e-6 || distance <= abs(lengthA-lengthB)+1e-6 then
+                        let pa,pb = LDrawGeometry.point pa,LDrawGeometry.point pb
+                        let delta : Displacement3<InstanceSpace> = Point3.difference pb pa
+                        let distance = Displacement3.length delta
+                        if distance < 1e-9<ldu> || distance >= lengthA+lengthB-1e-6<ldu> || distance <= abs(lengthA-lengthB)+1e-6<ldu> then
                             Error "Dyad cannot close without a singularity at its assembly pose."
                         else
-                            let u = Vec3.scale (1.0/distance) delta
+                            let u = Displacement3.normalize delta
                             let along = (lengthA*lengthA-lengthB*lengthB+distance*distance)/(2.0*distance)
                             let height = float branch*sqrt (lengthA*lengthA-along*along)
-                            let joint = Vec3.add pa (Vec3.add (Vec3.scale along u) (Vec3.scale height (Vec3.create -u.Y u.X 0)))
-                            let link id (origin: Vec3) length =
-                                rigid id origin.X origin.Y (atan2 (joint.Y-origin.Y) (joint.X-origin.X))
-                                    [site "root" 0 0; site "tip" length 0]
+                            let joint = Point3.translate pa (Displacement3.add (Direction3.scale along u) (Direction3.scale height (Direction3.perpendicularXY u)))
+                            let link id origin length =
+                                rigid id (float (Point3.x origin)) (float (Point3.y origin))
+                                    (atan2 (Point3.y joint-Point3.y origin) (Point3.x joint-Point3.x origin))
+                                    [site "root" 0 0; site "tip" (float length) 0]
                             let initialized =
                                 program.Bodies |> List.map (fun body -> { body with Initial = frame.Poses[body.Id] })
                             let candidate = { program with
@@ -345,37 +397,40 @@ module Motion =
             match compile program with
             | Error errors -> Error (String.concat "; " errors)
             | Ok graph ->
-                let start = graph.Bodies[program.Motor.Body].Initial.Angle-program.Motor.Phase
+                let start = graph.Bodies[BodyId.ofString program.Motor.Body].Initial.Angle-program.Motor.Phase
                 match solve graph start None with
                 | Error error -> Error error
                 | Ok frame ->
                     match position graph frame a, position graph frame b, position graph frame root, position graph frame tip with
                     | Ok pa, Ok pb, Ok pr, Ok pt ->
-                        let reference, driver = Vec3.subtract pb pa, Vec3.subtract pt pr
-                        let point port = position graph frame port |> Result.defaultWith invalidOp
-                        let atRoot p = Vec3.distance p pa < 1e-6
+                        let pa,pb,pr,pt = LDrawGeometry.point pa,LDrawGeometry.point pb,LDrawGeometry.point pr,LDrawGeometry.point pt
+                        let reference, driver = Point3.difference pb pa, Point3.difference pt pr
+                        let point port : Point3<InstanceSpace> = position graph frame port |> Result.defaultWith invalidOp |> LDrawGeometry.point
+                        let atRoot p = Point3.distance p pa < 1e-6<ldu>
                         let rootEdges =
                             program.Hinges |> List.filter (fun h -> atRoot (point h.A) && atRoot (point h.B))
-                            |> List.map (fun h -> h.A.Body,h.B.Body)
-                        let mutable reached = Set.singleton a.Body
+                            |> List.map (fun h -> BodyId.ofString h.A.Body,BodyId.ofString h.B.Body)
+                        let mutable reached = Set.singleton (BodyId.ofString a.Body)
                         for _ in 1..program.Bodies.Length do
                             for x,y in rootEdges do
                                 if reached.Contains x || reached.Contains y then reached <- reached.Add(x).Add(y)
-                        if not (atRoot pr) || not (reached.Contains root.Body) then
+                        if not (atRoot pr) || not (reached.Contains (BodyId.ofString root.Body)) then
                             Error "The reference and driver roots must already share a physical hinge, possibly a shared pivot."
-                        elif Vec3.length reference < 1e-6 || Vec3.length driver < 1e-6
-                             || abs (Vec3.cross (Vec3.normalize reference) (Vec3.normalize driver)).Z < 1e-6 then
+                        elif Displacement3.length reference < 1e-6<ldu> || Displacement3.length driver < 1e-6<ldu>
+                             || abs (Direction3.crossZ (Displacement3.normalize reference) (Displacement3.normalize driver)) < 1e-6 then
                             Error "A parallelogram must have nonzero sides and a nonsingular assembly pose."
-                        elif graph.Bodies[root.Body].Grounded then Error "The existing driver arm must be moving."
+                        elif graph.Bodies[BodyId.ofString root.Body].Grounded then Error "The existing driver arm must be moving."
                         else
                             let angle = frame.Poses[a.Body].Angle
-                            let span = Rotation.apply (Rotation.aroundZ -angle) reference
-                            let endPoint = Vec3.add pb driver
+                            let inverseRotation : RigidTransform<InstanceSpace, BodySpace> =
+                                RigidTransform.create (Point3.create 0.0<ldu> 0.0<ldu> 0.0<ldu>) (Rotation.aroundZ -angle)
+                            let span = RigidTransform.transformDisplacement inverseRotation reference |> LDrawGeometry.rawDisplacement
+                            let endPoint = Point3.translate pb driver
                             let parallelBody =
-                                rigid parallelId pb.X pb.Y (atan2 driver.Y driver.X)
-                                    [site "root" 0 0; site "tip" (Vec3.length driver) 0]
+                                rigid parallelId (float (Point3.x pb)) (float (Point3.y pb)) (atan2 (Displacement3.y driver) (Displacement3.x driver))
+                                    [site "root" 0 0; site "tip" (Displacement3.length driver |> float) 0]
                             let output =
-                                rigid outputId pt.X pt.Y angle
+                                rigid outputId (float (Point3.x pt)) (float (Point3.y pt)) angle
                                     ({Id=outputA; Position=Vec3.zero} :: {Id=outputB; Position=span} :: sites)
                             let candidate = {
                                 program with
@@ -386,7 +441,7 @@ module Motion =
                                         couple (prefix+"-driver") tip (port outputId outputA)
                                     ]
                             }
-                            if Vec3.distance (transform output.Initial span) endPoint > 1e-6 then
+                            if Point3.distance (LDrawGeometry.point (transform output.Initial span)) endPoint > 1e-6<ldu> then
                                 Error "Parallelogram assembly did not preserve the reference orientation."
                             else
                                 match compile candidate with

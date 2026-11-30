@@ -49,24 +49,31 @@ class ScientificContractError(ValueError):
     """Untrusted protocol metadata or source evidence cannot establish identity."""
 
 
-def scientific_contract(version=1):
+def scientific_contract(version=1, *, source_revision=1):
     """Fresh metadata; v2 also needs captured runtime evidence and source additions.
 
     The default deliberately remains v1: callers must explicitly opt in rather
     than relabel historical, version-only runtime identities.
+    Source revision 2 explicitly registers the shared atomic JSON writer;
+    revision 1 retains the original manifest and signature semantics.
     Merge scientific_runtime_sources(protocol) into sourceSha256 before freezing.
     """
-    if version not in (1, 2):
+    if version not in (1, 2) or source_revision not in (1, 2):
         raise ScientificContractError("Unsupported scientific compatibility version.")
-    return {"version": VERSION if version == 1 else V2_VERSION,
-            "scope": SCOPE if version == 1 else V2_SCOPE,
-            "sources": list(SCIENTIFIC_SOURCES), "runtimePackages": list(RUNTIME_PACKAGES)}
+    contract = {"version": VERSION if version == 1 else V2_VERSION,
+                "scope": SCOPE if version == 1 else V2_SCOPE,
+                "sources": list(SCIENTIFIC_SOURCES), "runtimePackages": list(RUNTIME_PACKAGES)}
+    if source_revision == 2:
+        contract["sourceClosureVersion"] = 2
+        contract["sources"].append("simulator/legowalkers_sim/storage.py")
+    return contract
 
 
 def _contract_version(protocol):
     for version in (1, 2):
-        if protocol.get(PROTOCOL_FIELD) == scientific_contract(version):
-            return version
+        for revision in (1, 2):
+            if protocol.get(PROTOCOL_FIELD) == scientific_contract(version, source_revision=revision):
+                return version
     raise ScientificContractError("Unsupported or incomplete scientific compatibility manifest.")
 
 
@@ -80,13 +87,14 @@ def _validated_sources(protocol):
     if (not isinstance(versions, dict)
             or any(not isinstance(versions.get(name), str) or not versions[name] for name in RUNTIME_PACKAGES)):
         raise ScientificContractError("Scientific identity requires all runtime package versions.")
+    registered = protocol[PROTOCOL_FIELD]["sources"]
     sources = protocol.get("sourceSha256")
     if (not isinstance(sources, dict) or any(
             not isinstance(sources.get(name), str)
             or re.fullmatch(r"[0-9a-f]{64}", sources[name]) is None
-            for name in SCIENTIFIC_SOURCES)):
+            for name in registered)):
         raise ScientificContractError("Scientific identity requires all scientific implementation fingerprints.")
-    return {name: sources[name] for name in SCIENTIFIC_SOURCES}
+    return {name: sources[name] for name in registered}
 
 
 def scientific_signature(protocol):
@@ -107,7 +115,7 @@ def scientific_signature(protocol):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _verify_local_imports(name, content):
+def _verify_local_imports(name, content, registered):
     """Fail closed if a new scientific import escapes the registered closure."""
     try:
         tree = ast.parse(content)
@@ -142,7 +150,7 @@ def _verify_local_imports(name, content):
                 raise ScientificContractError(f"Unregistered scientific runtime dependency: {module} in {name}")
         for dependency in dependencies:
             path = f"simulator/legowalkers_sim/{dependency.replace('.', '/')}.py"
-            if path not in SCIENTIFIC_SOURCES:
+            if path not in registered:
                 raise ScientificContractError(f"Unregistered scientific dependency: {path} in {name}")
         for child in ast.iter_child_nodes(node):
             visit(child)
@@ -168,8 +176,8 @@ def verify_scientific_snapshot(protocol, root):
             raise ScientificContractError(f"Missing scientific-source snapshot: {name} in {root}") from error
         if hashlib.sha256(content).hexdigest() != expected:
             raise ScientificContractError(f"Scientific-source snapshot changed: {name} in {root}")
-        if name in SCIENTIFIC_SOURCES and name.endswith(".py"):
-            _verify_local_imports(name, content)
+        if name in sources and name.endswith(".py"):
+            _verify_local_imports(name, content, sources)
     if _contract_version(protocol) == 2:
         package = Path(root) / "simulator/legowalkers_sim"
         actual = {f"simulator/legowalkers_sim/{path.relative_to(package).as_posix()}"

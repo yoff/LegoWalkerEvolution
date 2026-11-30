@@ -9,9 +9,10 @@ import json
 import os
 import sys
 
-from .bridge import AdapterError
-from .evolution import is_qualified
+from .errors import AdapterError
+from .selection import is_qualified
 from .screening_reports import rejection_detail, rejections, screening_progress
+from .media_artifacts import animation_directory, artifact_provenance
 
 STAGES = {
     "planning": "Planning / selecting edits",
@@ -181,6 +182,21 @@ def activities(item, stage, running):
     return tuple(result)
 
 
+def candidate_stages(status, *, event=None, trial=None, prefix=None, running=True):
+    stage = event or "queued"
+    if trial is not None:
+        stage = "simulating" if trial == "running" else trial
+    elif prefix is not None:
+        stage = "gating" if prefix == "running" else prefix
+    elif status != "generated":
+        stage = status
+    recorded = stage
+    if (status == "generated" and trial is None and prefix is None and not running
+            and stage in ("screening", "screened", "preflight", "ready")):
+        stage = "paused"
+    return recorded, stage
+
+
 def geometry_provenance(item):
     live = (item.get("construction") or {}).get("live") or {}
     inspection = live.get("inspection")
@@ -199,8 +215,10 @@ def geometry_provenance(item):
             kind, live.get("requestId"), node,
             live.get("inspectionUpdated") if current else previous.get("updated")).item
     return {
-        "preview": {"role": "parent" if item.get("parentPreview") else "saved-candidate",
+        "preview": {**(item.get("previewArtifact") or {}),
+                    "role": "parent" if item.get("parentPreview") else "saved-candidate",
                     "design": item.get("design")},
+        "animation": item.get("animationArtifact"),
         "checkpoint": checkpoint,
         "admissionEvidence": False,
     }
@@ -450,6 +468,13 @@ def visuals(directory, design):
     }
 
 
+def preview_artifact(directory, design):
+    from .gallery import media_directory
+
+    root = directory / "designs" / design
+    return artifact_provenance(root, media_directory(root))
+
+
 def qualified_walkers(db, directory, *, prefix="", version=None):
     from .gallery import display_result, relative
 
@@ -468,12 +493,15 @@ def qualified_walkers(db, directory, *, prefix="", version=None):
         result = display_result(row, json.loads(row["definition"]))
         if not is_qualified(result):
             continue
-        video = directory / "designs" / row["design"] / "render/walker-v2-anchored.mp4"
+        animation = animation_directory(directory, row["design"], row["trial"])
+        video = animation / "walker-v2-anchored.mp4"
         item = {
             "key": f"qualified-{version or 'local'}-{row['birth']}", "birth": row["birth"],
             "trial": row["trial"], "design": row["design"], "category": row["category"],
             "stage": "qualified", "history": f"history/{row['birth']:04d}.html",
             "visuals": visuals(directory, row["design"]), "prefix": prefix, "version": version,
+            "previewArtifact": preview_artifact(directory, row["design"]),
+            "animationArtifact": artifact_provenance(directory / "designs" / row["design"], animation),
             "updated": row["completed"],
             "qualification": {"qualified": True, "rejectionReasons": []},
             "speedMmPerSecond": 1000 * result["metrics"]["speedMetersPerSecond"],
@@ -553,6 +581,12 @@ def _snapshot(db, directory, *, running, tracked, limit):
     entries = {}
 
     def add(item):
+        if item.get("design"):
+            item["previewArtifact"] = preview_artifact(directory, item["design"])
+            if item.get("trial"):
+                item["animationArtifact"] = artifact_provenance(
+                    directory / "designs" / item["design"],
+                    animation_directory(directory, item["design"], item["trial"]))
         entry = PipelineEntry.from_item(item, running=running)
         if entry.key in entries:
             raise AdapterError(f"Duplicate pipeline identity: {entry.key}.")
@@ -586,19 +620,9 @@ def _snapshot(db, directory, *, running, tracked, limit):
         for generated in summary.get("generated", []):
             by_design.setdefault((proposal["parent"], generated["genotypeId"]), progress)
     for row in rows:
-        stage = row["pipeline_stage"] or "queued"
-        if row["trial_status"] == "running":
-            stage = "simulating"
-        elif row["trial_status"] is not None:
-            stage = row["trial_status"]
-        elif row["gate_status"] is not None:
-            stage = "gating" if row["gate_status"] == "running" else row["gate_status"]
-        elif row["status"] != "generated":
-            stage = row["status"]
-        recorded_stage = stage
-        if row["status"] == "generated" and row["trial_status"] is None and row["gate_status"] is None:
-            if stage in ("screening", "screened", "preflight", "ready") and not running:
-                stage = "paused"
+        recorded_stage, stage = candidate_stages(
+            row["status"], event=row["pipeline_stage"], trial=row["trial_status"],
+            prefix=row["gate_status"], running=running)
         detail = row["pipeline_detail"] if stage == row["pipeline_stage"] else {
             "simulating": "Simulation running.",
             "gating": "Cheap prefix running; no full-simulation slot reserved.",

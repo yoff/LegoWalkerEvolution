@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from .bridge import AdapterError, write_json
-from .evolution import canonical, now
+from .selection import canonical, now
 from .native_episode import _copy_candidate, _queue, evaluate_native_candidate, stage_native
 from .screening import cache_directory, screen_batch
 from .observations import reuse_observations

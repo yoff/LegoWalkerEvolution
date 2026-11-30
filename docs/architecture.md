@@ -158,18 +158,20 @@ do not establish those facts by themselves.
 | Boundary owner | Local contract | Not established |
 | --- | --- | --- |
 | `ConstructionSearch` | Validate checkpoint evidence roles; separate repair advice, finite rejection, scoped pruning and checked external obligations. | Truth of supplied checkpoint evidence or global physical impossibility. |
-| `Geometry` / compiled `SpatialMotion` | Keep LDU points, displacements, frame transforms and spatial ID kinds distinct during composition. | Truth of raw DTO units or distinctions between individual runtime frames. |
+| `Geometry` / compiled motion | Keep measured geometry, nominal lookup kinds and directional transforms distinct; bind runtime frames and previous solutions to their producing graph. | Truth of raw DTO units or ownership throughout unmigrated physical routing/mutation kernels. |
 | `ConstructionConstraints` | Consume scope-matched learned conflicts in finite-domain solving. | Continuous geometry or external admission. |
 | `WalkerPackaging` | Only owning build/repair validators construct a read-only construction witness. | Independent reconstruction or walking fitness. |
-| `Archive` / `trial_accounting.py` | Bind reservations, ownership and legal transitions transactionally. | Atomicity with filesystem publication. |
+| `archive.py` / `trial_accounting.py` | Bind reservations, nominal protocol identity, strict legacy identifiers, ownership and legal transitions transactionally. | A linear Python type or atomicity with filesystem publication. |
+| `publication.py` / `storage.py` | Journal trial-output moves, retain collision evidence and atomically replace complete JSON documents. | A distributed filesystem/SQLite transaction, hostile-filesystem isolation or universal power-loss durability. |
 | `admission.py` | Issue archive-owned admission capabilities bound to independent checks and immutable construction inputs before new ordinary reservations. | Simulator truth, hostile-Python isolation or linear ownership. |
 | `completed_observation.py` | Issue archive-owned completed-observation capabilities and bind completion/reuse to checked measurement evidence, identities and current work claims. | Simulator truth, qualification merely from completion or atomic filesystem publication. |
 | `preparation.py` | Own legal preparation transitions and process-local source/contract freshness before preparation and activation. | Hot reload, OS-worker liveness or arbitrary external-code attestation. |
-| `archive_read.py` | Open existing archives read-only and decode their active protocol without importing orchestration. | Scientific protocol validity or writable archive lifecycle ownership. |
+| `archive_read.py` / `selection.py` | Project existing connections and decode/rank retained records without importing writable archive or simulation orchestration. | Current physical validity of historical records or writable archive lifecycle ownership. |
 | `qualification.py` | Derive one decision from measured evidence and frozen rejection policy. | Truth or provenance of supplied measurements. |
 | `scientific_identity.py` | Bind scientific conditions and verify frozen sources plus the declared installed package closure for v2. | Interpreter, external system libraries, arbitrary plugins or a reproducible package archive. |
 | `provenance.py` | Validate prepared ancestry and distinguish registered carry-forward from explicit portable founders. | Source-file integrity, physical admission or measured fitness. |
 | `pipeline.py` / dashboard | Project lifecycle, activities and geometry provenance without altering accounting. | Admission or qualification from a render. |
+| `media_artifacts.py` / rendering | Bind generated media to its actual candidate and, for animations, trial inputs/results; retain explicitly unverified legacy media. | Qualification, experiment completion or physical acceptance from available pixels. |
 
 ### First milestone: protected motion/realization and motor-layout ranking
 
@@ -317,9 +319,9 @@ values remain unchanged, including strict CLI deserialization. Serialized
 kilogram labels are still trusted unit declarations, not proof of truthful
 measurements. Existing positivity, finite-number and mass-budget checks remain
 mandatory; only finite-number inspection explicitly unwraps a measured mass.
-Planar/balance/layout/clearance vectors and exploratory standalone planners
-remain unmeasured. This is a mass boundary, not complete dimensional analysis
-or an opaque validated balance-model type.
+The geometry migration below carries these mass-weighted calculations through
+measured balance, layout and clearance paths. This still does not establish
+complete dimensional analysis or an opaque validated balance-model type.
 
 ### Compiled spatial geometry and identities
 
@@ -336,8 +338,28 @@ ordered carrier mounts, body-pose composition, shaft/carrier lookup and foot
 transformation/output. Existing public JSON, raw `Vec3`/`SpatialPose` DTOs and
 the `SpatialMotion.compose/transform` compatibility APIs retain their shape,
 arithmetic and ordering. These types prevent category errors in migrated F#
-paths; they do not prove truthful imported units, create per-instance frame
-types, or migrate the remaining planar and construction geometry.
+paths; they do not prove truthful imported units.
+
+Compiled planar motion now uses measured endpoint/port equations and nominal
+body/site/solver-offset maps. Fresh opaque runtime-owner tokens distinguish
+individual bodies and repeated spatial template instances, beyond the phantom
+coordinate categories. Composition and point transformation reject mismatched
+owners. Previous/output frames belong to their producing compiled graph, not
+merely a structurally identical program. Record copies and deserialized frames
+must pass explicit `Motion.revalidatePrevious` or
+`SpatialMotion.revalidatePrevious` checks before ordinary solving can consume
+them; no public JSON fields or stored geometry are relabeled as owned evidence.
+
+Measured production kernels also cover dyad/parallelogram and auxiliary
+kinematics, component layout/balance, clearance/envelopes/joint trimming and
+motion-space SAT/ground calculations. Construction bindings, replay producers
+and selected physical-part maps distinguish part, choice, goal and socket IDs.
+Mixed Newton arrays are an explicit numerical boundary. Physical routing,
+structural/foot mutation and several realization/packaging fit kernels still
+contain raw calculations and string lookups. The exact outstanding functions
+and intentional DTO boundaries are listed in
+[validation.md](validation.md#exact-remaining-f-obligations); these are remaining
+engineering obligations, not an assertion that all raw geometry is interchange.
 
 ### Pipeline projection: lifecycle, activity and geometry authority
 
@@ -355,6 +377,14 @@ classified as current-proof, retained-proof, counterfactual or explicitly unboun
 The dashboard consumes that classification instead of inferring current authority
 from whichever picture happens to be available. Neither a checkpoint nor a render
 is admission evidence. The read model never updates experiment accounting.
+
+The same distinctions now reach static gallery/history, workbench preview jobs,
+per-trial animation and legacy representative rendering. `media_artifacts.py`
+binds current media to exact candidate files and animation pose/result inputs.
+Old or changed-input media can remain visible, but is labeled non-authoritative.
+An existing image or movie is not permission to clear a failed preview or
+complete a retry. Workbench editing/admission state remains independent of media
+activity, and static history preserves lifecycle even when showing that activity.
 
 ### Completed milestone: explicit preparation lifecycle and coordinator freshness
 
@@ -426,7 +456,7 @@ reproducibility after an arbitrary reinstall.
 ### Trial ownership: typed outcomes and transactional transitions
 
 `trial_accounting.py` owns outcome/state validation, generation-token ownership
-claims, transaction nesting and SQLite transition/budget constraints. `Archive`
+claims, transaction nesting and SQLite transition/budget constraints. `archive.Archive`
 owns reservations and same-slot restarts; the worker pool presents the current
 claim when promoting or finishing work. A stale completion cannot modify the
 restarted worker's output. Cheap-attempt promotion and linked full-trial completion
@@ -434,9 +464,45 @@ are atomic database transitions, including across coordinator connections.
 Interrupted retries retain their original reservation and preserve prior output.
 
 Ordinary F# and Python types are not linear ownership proofs: SQLite claims,
-constraints and transactions enforce exclusivity. Legacy integer APIs remain
-compatibility boundaries. Filesystem moves are not transactional with SQLite;
-saved results, checksums and restart provenance remain necessary for recovery.
+constraints and transactions enforce exclusivity. Integer compatibility APIs
+reject booleans, fractional values, strings and nonpositive identifiers before
+they can alias existing work. Nominal `ProtocolIdentity` values verify canonical
+protocol/definition agreement at the writable boundary; persisted IDs remain
+ordinary strings and historical read projections retain their original meaning.
+
+### Journaled trial-output publication
+
+`publication.py` records a durable move intent before moving promoted-attempt
+output/logs or archiving a same-slot retry. The intent binds trial, birth,
+protocol and attempt/retry identity, archive-relative paths and file inventories.
+Replaying a partially applied move checks retained content rather than
+overwriting an occupied destination. Symbolic links and escaping paths are
+rejected. Changed or conflicting evidence stops recovery explicitly.
+
+SQLite completion and retry transitions remain transactional, but the filesystem
+is not part of that transaction. An intent is acknowledged only after its owning
+database transition commits; an enclosing transaction defers acknowledgement.
+Recovery can finish a move interrupted between output and log publication,
+reconcile a committed transition whose acknowledgement was interrupted, or
+resume the same retry without allocating another slot. Live coordinator/worker
+guards and completed-observation validation still apply before recovering work.
+Incomplete result JSON and prior retry evidence are retained, never silently
+converted into completed measurements or overwritten by a later partial result.
+
+`storage.write_json` serializes before publication and atomically replaces a
+flushed complete document; serialization/replacement failures retain the previous
+document. File/directory synchronization supports the journal ordering. These
+contracts assume normal process/filesystem ownership and quiescent worker output;
+they are not a distributed transaction, hostile-filesystem sandbox or a promise
+that every external producer survives arbitrary power loss. Media/build staging
+outside trial output still owes its producer-specific recovery checks.
+
+New scientific protocols explicitly select source-closure revision 2, which
+fingerprints and checks the shared atomic JSON writer as a scientific dependency.
+The original v1/v2 manifests and v1 signature serialization remain supported
+unchanged; no historical protocol is relabeled. Current coordinators advertise
+both source revisions. An old coordinator cannot prepare this new closure and
+must be restarted, not given a weaker compatibility check.
 
 ### Portable founder imports
 
@@ -548,7 +614,7 @@ and compatibility validators rather than creating a generic capability framework
 It still trusts simulator execution and normal Python/persistence ownership;
 filesystem publication is not atomic with SQLite.
 
-### Completed milestone: read-only archive access outside orchestration
+### Completed milestone: archive and simulation ownership outside orchestration
 
 `archive_read.py` owns URI-safe read-only SQLite access and explicit active-
 protocol decoding errors. Importing it loads neither campaign control,
@@ -557,8 +623,19 @@ literal paths, and opening a missing archive cannot create a database.
 Observation compatibility and source selection now belong to `observations.py`,
 not campaign presentation/control. Preparation, workbench source lookup and the
 dashboard import these actual owners; campaign re-exports preserve existing
-callers. This closes the read-only access/selection slice, not writable archive
-lifecycle ownership or every remaining orchestration dependency.
+callers.
+
+Writable initialization, provenance, reservations, recovery and trial transitions
+now belong to `archive.py`. SELECT-only projections live in
+`archive_read.ArchiveReadModel`, rather than borrowing methods from a writable
+archive. Shared selection/category/identity policy lives in `selection.py`.
+Initializing an archive, including cheap-attempt tables, loads neither simulation
+nor campaign/presentation orchestration. `parallel.TrialPool` owns actual serial
+and parallel dispatch/completion; even legacy paired search delegates evaluation
+to that owner. Replacement gate accounting requires the native queue dispatcher,
+not the legacy paired scheduler. Rendering belongs to `rendering.py`;
+`evolution.py` retains compatibility exports and experiment/compiler orchestration,
+not a second archive or rendering implementation.
 
 These milestones deliberately do not convert every search domain or every
 validated Python value. The remaining work is tracked by architectural boundary:
@@ -579,30 +656,36 @@ validated Python value. The remaining work is tracked by architectural boundary:
    and checked external obligations have distinct owned consumers. Bounded
    support-pool exhaustion no longer becomes a global learned clause. Checkpoint
    claims remain trusted inputs, not proofs of physical truth or completeness.
-4. **Identities, scopes and units (construction versions, masses and compiled spatial slice complete; broader migration open):**
+4. **Identities, scopes and units (compiled motion and measured production kernels complete; physical routing/mutation migration open):**
    learned conflicts are scope-bound
    and scientific identities are namespaced. Python construction-version metadata
    has one owner and a checked compiled boundary; balance-model masses use
-   kilograms in checked F# code. Compiled spatial composition now uses measured
-   points/displacements, directional frame transforms and nominal spatial
-   instance/body/template/foot IDs. Planar/balance/layout/clearance geometry,
-   part/choice/protocol IDs, remaining string consumers and per-runtime-instance
-   frames still need migration.
-5. **Trial state and ownership (transactional accounting complete; filesystem recovery open):**
-   typed outcomes, ownership claims and
-   SQLite constraints centralize reservation, promotion, interruption, retry and
-   completion. Remaining integer compatibility APIs and nontransactional
-   filesystem publication still need defensive boundaries and recovery.
-6. **Lifecycle, activities and artifacts (pipeline separation complete; remaining producers open):**
-   the candidate pipeline now
-   projects lifecycle, worker/media activity and proof-bound geometry separately;
-   extend the contract to remaining legacy presentation and artifact producers.
-7. **Dependency direction (read-only archive slice complete; writable slice open):**
+   kilograms in checked F# code. Compiled planar/spatial composition, runtime
+   frame/previous-solution ownership, layout/balance, clearance and motion-space
+   SAT/ground calculations now retain measured geometry and nominal lookup kinds.
+   Python protocol identities have a checked nominal writable boundary.
+   Remaining realization, part-routing and structural/foot mutation kernels and
+   their string/frame consumers are explicitly enumerated in validation notes;
+   this milestone is not closed by wrapping their DTOs.
+5. **Trial state and ownership (complete for accounting and trial-output recovery):**
+   typed outcomes, current-generation claims, strict integer compatibility
+   boundaries and SQLite constraints centralize reservation through completion.
+   Journaled promoted-output/retry moves recover without overwriting evidence,
+   manufacturing a measurement or charging another slot. Non-trial producer
+   staging and the filesystem/power-loss exclusions above remain explicit.
+6. **Lifecycle, activities and artifacts (complete for current presentation/media producers):**
+   pipeline, static history/gallery, workbench, previews and per-trial/legacy
+   rendering separate lifecycle from activity and input-bound artifact authority.
+   Legacy/stale media remains explicitly unverified; available pixels cannot
+   clear a failure or establish readiness, admission or qualification.
+7. **Dependency direction (archive and simulation ownership slices complete):**
    qualification, accounting and scientific
    identity kernels do not import simulation orchestration or presentation;
    shared adapter errors and read-only archive access have independent owners.
-   Observation source selection no longer belongs to campaign control. Writable
-   archive and simulation ownership still need extraction from orchestration.
+   observation source selection no longer belongs to campaign control.
+   Writable archive, SELECT-only projections, shared selection policy and worker
+   execution have independent owners; orchestration uses those owners and
+   compatibility exports rather than implementing a second lifecycle.
 8. **Evaluation compatibility (declared runtime closure complete):** v2 binds
    frozen scientific sources and transitive installed distribution/source/binary
    evidence, with explicit environmental and external-library exclusions above.

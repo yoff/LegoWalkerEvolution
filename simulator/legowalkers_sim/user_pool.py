@@ -9,7 +9,7 @@ import re
 import sqlite3
 
 from .bridge import AdapterError, load_manifest
-from .evolution import canonical, evidence_invalidation, now
+from .selection import canonical, evidence_invalidation, now
 
 POLICY = {"version": "user-population-v6", "capacity": 12, "parentProbability": .2,
           "portableSeeds": "Explicit source-only roots; preparation registers new founder families before current construction and exact admission.",
@@ -63,7 +63,7 @@ def status(directory):
                 LEFT JOIN evaluations e ON e.birth=u.birth AND e.status='complete'
                 LEFT JOIN reused_evaluations r ON r.birth=u.birth ORDER BY u.contribution"""):
             measured = row["result"] is not None
-            from .evolution import is_qualified
+            from .selection import is_qualified
             values.append({"contribution": row["contribution"], "birth": row["birth"], "admission": row["status"],
                            "error": row["error"], "measurement": (
                                "invalidated; corrected simulation required" if invalidated else

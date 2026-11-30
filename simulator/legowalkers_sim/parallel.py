@@ -9,42 +9,13 @@ from pathlib import Path
 import sys
 import traceback
 
-from .bridge import AdapterError, write_json
+from .errors import AdapterError
+from .storage import write_json
 from .admission import CheckedAdmission
 from .simulation_gate import GateAttemptLimit, SimulationGateRejected
 from .trial_accounting import (AttemptState, WorkClaim, available_slots,
-                               atomic, ensure_attempt_constraints, require_claim)
-
-
-def ensure_attempt_schema(db):
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS simulation_gate_rounds(
-            id INTEGER PRIMARY KEY, full_budget INTEGER NOT NULL,
-            attempt_limit INTEGER NOT NULL, created TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'running');
-        CREATE TABLE IF NOT EXISTS simulation_attempts(
-            id INTEGER PRIMARY KEY, birth INTEGER NOT NULL UNIQUE REFERENCES births(id),
-            round INTEGER NOT NULL REFERENCES simulation_gate_rounds(id), slot INTEGER NOT NULL,
-            trial INTEGER UNIQUE REFERENCES evaluations(id), status TEXT NOT NULL,
-            pid INTEGER, log TEXT, error TEXT, started TEXT NOT NULL, completed TEXT);
-    """)
-    ensure_attempt_constraints(db)
-
-
-def attempt_summary(db):
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='simulation_attempts'").fetchone():
-        return None
-    counts = dict(db.execute("SELECT status,COUNT(*) FROM simulation_attempts GROUP BY status"))
-    latest = db.execute("SELECT id,attempt_limit,status FROM simulation_gate_rounds ORDER BY id DESC LIMIT 1").fetchone()
-    return {"attempts": sum(counts.values()), "counts": counts,
-            "maxAttemptsPerFullSimulation": latest[1] if latest else 3,
-            "pausedAtLimit": bool(latest and latest[2] == "limit")}
-
-
-def worker_count(value):
-    if type(value) is not int or value < 1:
-        raise AdapterError("Simulation worker count must be a positive integer.")
-    return value
+                               atomic, ensure_attempt_schema, require_claim,
+                               attempt_summary, worker_count)
 
 
 def _simulate(evaluator, checked, output, options, sender, log, replacement=False):
@@ -106,7 +77,7 @@ class TrialPool:
             if type(self.attempt_limit) is not int or self.attempt_limit < 1:
                 raise AdapterError("Cheap gate attempt cap must be a positive integer.")
             ensure_attempt_schema(archive.db)
-            from .evolution import now
+            from .selection import now
             with archive.db:
                 budget = archive.db.execute("SELECT budget FROM run").fetchone()[0]
                 self.round = archive.db.execute(
@@ -160,7 +131,7 @@ class TrialPool:
 
     def _finish(self, trial, birth, result=None, error=None, status="failed", *, attempt=None, claim=None):
         from .gallery import publish
-        from .evolution import render_representative
+        from .rendering import render_representative
 
         if trial is None and error is None:
             error = "Simulation returned without passing its gate and reserving a full-simulation slot."
@@ -178,6 +149,7 @@ class TrialPool:
                 if binding is None or binding["birth"] != birth or binding["trial"] != trial:
                     raise AdapterError("Simulation attempt and full-trial ownership disagree.")
             self._record_finish(trial, birth, result, error, status, attempt=attempt, claim=claim)
+        self.archive.complete_publications()
         publish(self.archive)
         if self.blender is not None and error is None:
             category = self.archive.db.execute(
@@ -190,6 +162,9 @@ class TrialPool:
 
     def _record_finish(self, trial, birth, result, error, status, *, attempt, claim):
         output = self.archive.directory / ("simulation-attempts" if attempt is not None else "evaluations") / f"{attempt if attempt is not None else trial:04d}"
+        if attempt is not None and trial is not None:
+            self.archive.publish_attempt(trial, attempt, claim=claim)
+            output = self.archive.directory / "evaluations" / f"{trial:04d}"
         if error is not None:
             name = "rejection.json" if status == "rejected" else "error.json"
             write_json(output / name, {"status": status, "error": error})
@@ -199,20 +174,6 @@ class TrialPool:
             else:
                 self.failures += 1
                 print(f"ERROR: Simulation attempt {attempt or trial}: {error}", file=sys.stderr, flush=True)
-        if attempt is not None:
-            if trial is not None:
-                target = self.archive.directory / "evaluations" / f"{trial:04d}"
-                if output.exists():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    output.rename(target)
-                log = output.with_suffix(".log")
-                if log.exists():
-                    destination = target.with_suffix(".log")
-                    log.rename(destination)
-                    self.archive.db.execute("UPDATE trial_workers SET log=? WHERE trial=?",
-                                            (str(destination.relative_to(self.archive.directory)), trial))
-                    self.archive.db.execute("UPDATE simulation_attempts SET log=? WHERE id=?",
-                                            (str(destination.relative_to(self.archive.directory)), attempt))
         if trial is not None:
             self.archive.finish(trial, result if error is None else None, error=error,
                                 status="complete" if error is None else status, claim=claim)

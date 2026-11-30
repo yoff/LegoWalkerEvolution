@@ -281,13 +281,18 @@
       target.append(warning);
     }
     if (selected.physical) {
-      const alt = `Contribution target: ${versionLabel(selected)} (${selected.preview ? "static assembly" : "kinematic diagram"})`;
-      if (selected.preview) {
+      const boundPreview = selected.preview && selected.geometry?.preview?.matchesCandidate === true;
+      const alt = `Contribution target: ${versionLabel(selected)} (${boundPreview ? "static assembly" : "kinematic diagram"})`;
+      if (boundPreview) {
         const image = element("img");
         image.src = asset(selected.id, "walker-v2.png");
         image.alt = alt;
         target.append(image);
-      } else target.append(motionPlayer(selected, alt));
+      } else {
+        target.append(motionPlayer(selected, alt));
+        if (selected.preview) target.append(element("p",
+          "The saved assembly image is not source-bound to this version. Contribution uses the exact selected files, not a picture."));
+      }
     } else target.append(element("p", "This version has no physical export and cannot be contributed."));
     if (["discarded", "rejected"].includes(selected.status)) target.append(element("p", "Discarded or rejected versions cannot be contributed. Select a retained or draft version."));
     $("contribute-submit").textContent = `Validate and contribute version ${state.nodes.filter(n => n.workspace === selected.workspace).findIndex(n => n.id === selected.id) + 1} (${selected.id.slice(0, 8)})`;
@@ -330,10 +335,28 @@
         visuals.append(assembly);
       }
       card.append(visuals);
+      const artifact = node.geometry?.preview;
+      if (node.preview && artifact) {
+        card.append(element("p", artifact.matchesCandidate === true
+          ? "Saved assembly matches this version's files; not construction-proof or admission evidence."
+          : artifact.matchesCandidate === false
+            ? "Saved assembly belongs to different files; not this version's current geometry."
+            : "Legacy saved assembly without a candidate source binding; not asserted to be current geometry."));
+      }
+      const activity = node.activities?.find(activity => activity.kind === "assembly-preview");
+      if (activity) {
+        const note = element("p", `Assembly preview: ${activity.status}${activity.error ? ` - ${activity.error}` : ""}. Editing and contribution status are unchanged.`);
+        if (activity.status === "failed") note.className = "bad";
+        card.append(note);
+      }
       const render = element("button", node.preview ? "Refresh static assembly" : "Render static LEGO assembly");
+      render.disabled = activity?.status === "running";
       render.onclick = () => run(async () => {
-        await action("render", {node: node.id});
-        await refresh($("workspace").value, selected?.id);
+        try {
+          await action("render", {node: node.id});
+        } finally {
+          await refresh($("workspace").value, selected?.id);
+        }
         message("Static assembly preview ready; zero simulation steps.");
       });
       card.append(render, element("p", "Assembly preparation is separate from kinematics and runs zero physics steps."));

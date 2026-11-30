@@ -302,8 +302,9 @@ let ``a topology rewrite adds a closed motion shaping branch without another mot
     let graph = compiled changed
     let frames = cycle graph
     Assert.True(frames |> List.forall (fun frame -> frame.MaxResidual < 1e-7))
-    let before = compiled original |> cycle
-    let originalFoot = (Motion.footPositions (compiled original) before.Head)["coupler-tip"]
+    let originalGraph = compiled original
+    let before = cycle originalGraph
+    let originalFoot = (Motion.footPositions originalGraph before.Head)["coupler-tip"]
     let changedFoot = (Motion.footPositions graph frames.Head)["new-tip"]
     Assert.True(Vec3.distance originalFoot changedFoot > 20.0)
     Assert.True((Motion.addDyad "bad" (Motion.port "ground" "drive") (Motion.port "coupler" "foot") 1 1 1 original).IsError)

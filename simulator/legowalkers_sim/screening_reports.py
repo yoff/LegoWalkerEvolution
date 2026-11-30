@@ -350,7 +350,7 @@ def _measured_hints(report, path, directory):
 
 
 def motion_rejections(archive):
-    from .evolution import evidence_invalidation
+    from .selection import evidence_invalidation
     if evidence_invalidation(archive.protocol()):
         return {}
     found = {}

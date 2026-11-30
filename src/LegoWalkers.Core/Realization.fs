@@ -222,26 +222,26 @@ module Realization =
         let feasible assigned =
             pivots |> List.forall (fun ports ->
                 let depths = ports |> List.choose (fun port ->
-                    if port.Body = ground then Some (groundDepth s port) else Map.tryFind port.Body assigned)
+                    if port.Body = ground then Some (groundDepth s port) else Map.tryFind (BodyId.ofString port.Body) assigned)
                 depths.Length = (depths |> List.distinct |> List.length)
                 && (depths.IsEmpty || List.max depths-List.min depths <= 2))
         if feasible preferred then preferred
         else
             let mutable visited = 0
-            let rec search (assigned: Map<string,int>) =
+            let rec search (assigned: Map<BodyId,int>) =
                 if visited >= 4096 then None
                 elif assigned.Count = s.Program.Bodies.Length then Some assigned
                 else
                     visited <- visited+1
                     let domains =
-                        s.Program.Bodies |> List.filter (fun b -> not (assigned.ContainsKey b.Id))
+                        s.Program.Bodies |> List.filter (fun b -> not (assigned.ContainsKey (BodyId.ofString b.Id)))
                         |> List.map (fun b ->
-                            b.Id, [2..16] |> List.filter (fun depth -> feasible (Map.add b.Id depth assigned))
-                                  |> List.sortBy (fun depth -> abs (depth-preferred[b.Id]),depth))
+                            BodyId.ofString b.Id, [2..16] |> List.filter (fun depth -> feasible (Map.add (BodyId.ofString b.Id) depth assigned))
+                                  |> List.sortBy (fun depth -> abs (depth-preferred[BodyId.ofString b.Id]),depth))
                         |> List.sortBy (fun (id,values) -> values.Length,id)
                     let id,values = domains.Head
                     values |> List.tryPick (fun depth -> search (Map.add id depth assigned))
-            search (Map.ofList [ground,0;input,2])
+            search (Map.ofList [BodyId.ofString ground,0;BodyId.ofString input,2])
             |> Option.defaultWith (fun () ->
                 reject "No supported nonoverlapping depth assignment found within 4096 partial assignments.")
 
@@ -255,10 +255,10 @@ module Realization =
         validateFrame s
         let ground = grounded s
         let driveId = (driveHinge s).Id
-        let mutable layers = Map.ofList [ground.Id, 0; s.Program.Motor.Body, 1]
+        let mutable layers = Map.ofList [BodyId.ofString ground.Id, 0; BodyId.ofString s.Program.Motor.Body, 1]
         let mutable remaining = groups s |> List.filter (fun hs -> hs |> List.forall (fun h -> h.Id <> driveId))
         while not remaining.IsEmpty do
-            let ready, later = remaining |> List.partition (fun hs -> groupPorts hs |> List.exists (fun p -> layers.ContainsKey p.Body))
+            let ready, later = remaining |> List.partition (fun hs -> groupPorts hs |> List.exists (fun p -> layers.ContainsKey (BodyId.ofString p.Body)))
             if ready.IsEmpty then reject "Could not assign connected depth layers."
             for hs in ready do
                 let ports =
@@ -268,11 +268,11 @@ module Realization =
                 let known =
                     ports |> List.choose (fun p ->
                         if p.Body = ground.Id then Some (groundDepth s p)
-                        else Map.tryFind p.Body layers)
+                        else Map.tryFind (BodyId.ofString p.Body) layers)
                 let mutable next = List.max known + 1
                 for port in ports do
-                    if not (layers.ContainsKey port.Body) then
-                        layers <- Map.add port.Body next layers
+                    if not (layers.ContainsKey (BodyId.ofString port.Body)) then
+                        layers <- Map.add (BodyId.ofString port.Body) next layers
                         next <- next+1
             remaining <- later
         let layers = completeLayers s layers
@@ -280,16 +280,16 @@ module Realization =
             [for b in s.Program.Bodies do
                 match candidatesForBody s b.Id with
                 | [] -> reject $"No part/hole/foot recipe implements body {b.Id}."
-                | (part, offset) :: _ -> yield { Body = b.Id; Part = part; Layer = layers[b.Id]; Offset = offset }]
+                | (part, offset) :: _ -> yield { Body = b.Id; Part = part; Layer = layers[BodyId.ofString b.Id]; Offset = offset }]
         let connections =
             [for hs in groups s do
                 let ports = groupPorts hs
-                let depths = ports |> List.map (fun p -> if p.Body = ground.Id then groundDepth s p else layers[p.Body])
+                let depths = ports |> List.map (fun p -> if p.Body = ground.Id then groundDepth s p else layers[BodyId.ofString p.Body])
                 let lo, hi = List.min depths, List.max depths
                 let drive = hs |> List.exists (fun h -> h.Id = driveId)
                 if drive && hs.Length <> 1 then reject "The drive pivot currently supports only the frame and input link."
                 let part,center =
-                    if drive then inputAxle layers[s.Program.Motor.Body]
+                    if drive then inputAxle layers[BodyId.ofString s.Program.Motor.Body]
                     else (if hi-lo <= 1 && ports.Length = 2 then "3673.dat" else "32556.dat"),float (lo+hi)*10.0
                 yield { Group = hs.Head.Id; Part = part; Center = center }]
         { SchemaVersion = 1; RecipeVersion = recipeVersion; MechanismId = s.MechanismId
@@ -347,15 +347,16 @@ module Realization =
                 if choice.Layer < 0 || choice.Layer > 16 || not (Double.IsFinite choice.Offset) then reject "Invalid depth layer or part offset."
                 if not (candidatesForBody s choice.Body |> List.exists (fun (part, offset) -> part = choice.Part && near offset choice.Offset)) then
                     reject $"Part/hole/foot choice does not implement {choice.Body}."
-            let choices = g.Bodies |> List.map (fun b -> b.Body, b) |> Map.ofList
+            let choices = g.Bodies |> List.map (fun b -> BodyId.ofString b.Body, b) |> Map.ofList
             let ground = grounded s
-            if choices[ground.Id].Layer <> 0 then reject "This motor/frame recipe requires frame layer 0."
-            let axlePart,_ = inputAxle choices[s.Program.Motor.Body].Layer
+            if choices[BodyId.ofString ground.Id].Layer <> 0 then reject "This motor/frame recipe requires frame layer 0."
+            let axlePart,_ = inputAxle choices[BodyId.ofString s.Program.Motor.Body].Layer
             let normal = Vec3.create 0 0 (float g.Side)
             let world (port: MotionPort) =
                 let p = position s port
-                let layer = if port.Body = ground.Id then groundDepth s port else choices[port.Body].Layer
-                { p with Z = float (g.Side*layer)*20.0 }
+                let layer = if port.Body = ground.Id then groundDepth s port else choices[BodyId.ofString port.Body].Layer
+                let point : Point3<InstanceSpace> = LDrawGeometry.point p
+                Point3.create (Point3.x point) (Point3.y point) (float (g.Side*layer)*20.0<ldu>) |> LDrawGeometry.rawPoint
             let root = drivePosition s
             let parts, joints, feet = ResizeArray<PartInstance>(), ResizeArray<Joint>(), ResizeArray<Foot>()
             let add id part color pos rot owner =
@@ -376,7 +377,7 @@ module Realization =
             for index, x in [-20.0; 20.0] |> List.indexed do
                 add $"motor-mount-pin-{index}" "6558.dat" 1 (at (Vec3.add root (point x 0)) -20.0) shaft None
             for b in s.Program.Bodies |> List.filter (fun b -> not b.Grounded) do
-                let choice = choices[b.Id]
+                let choice = choices[BodyId.ofString b.Id]
                 let pose = s.Frames.Head.Poses[b.Id]
                 let direction = point (cos pose.Angle) (sin pose.Angle)
                 let pos,rotation =
@@ -414,7 +415,7 @@ module Realization =
                 if List.distinct depths |> List.length <> ports.Length then reject $"Overlapping socket layers at {choice.Group}."
                 let lo, hi = Catalog.shaftRange choice.Part
                 let socketWidth (port: MotionPort) =
-                    match choices[port.Body].Part with "32063.dat" | "6632.dat" -> 10.0 | _ -> 20.0
+                    match choices[BodyId.ofString port.Body].Part with "32063.dat" | "6632.dat" -> 10.0 | _ -> 20.0
                 for port in ports do
                     let depth = (world port).Z*float g.Side
                     let half = socketWidth port/2.0
@@ -431,7 +432,7 @@ module Realization =
             let paths = ResizeArray<FootPath>()
             let logicalFeet = ResizeArray<string * string>()
             for f in s.Program.Feet do
-                let choice = choices[f.Port.Body]
+                let choice = choices[BodyId.ofString f.Port.Body]
                 let centers =
                     if choice.Part = "3701.dat" then
                         [for x in [choice.Offset-40.0; choice.Offset+40.0] do

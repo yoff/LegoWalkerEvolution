@@ -103,13 +103,14 @@ module WalkerConstructionTheory =
         @ [goal "library-connectivity" "exact-rigid-connectivity" ground
                 ((beamGoals @ targetGoals) |> List.map _.Id) true]
 
-    let private reachable roots (bonds: ConstructionBond list) =
+    let private reachable (roots: Set<PartId>) (bonds: ConstructionBond list) =
         let mutable connected = roots
         let mutable changed = true
         while changed do
             let next = bonds |> List.fold (fun known bond ->
-                if Set.contains bond.PartA known || Set.contains bond.PartB known then
-                    known |> Set.add bond.PartA |> Set.add bond.PartB
+                let a,b = PartId.ofString bond.PartA,PartId.ofString bond.PartB
+                if Set.contains a known || Set.contains b known then
+                    known |> Set.add a |> Set.add b
                 else known) connected
             changed <- next<>connected
             connected <- next
@@ -162,8 +163,8 @@ module WalkerConstructionTheory =
         if not unsupported.IsEmpty then
             Some {Gate="construction-connectivity";Outcome="reject";Code="unproved-rigid-pin-bond";Diagnostics=unsupported |> List.map _.Id}
         else
-            let connected = reachable (frame |> List.map _.Id |> Set.ofList) bonds
-            let missing = parts |> List.filter (fun part -> (Catalog.get part.Part).Connector.IsNone && not(connected.Contains part.Id))
+            let connected = reachable (frame |> List.map (_.Id >> PartId.ofString) |> Set.ofList) bonds
+            let missing = parts |> List.filter (fun part -> (Catalog.get part.Part).Connector.IsNone && not(connected.Contains (PartId.ofString part.Id)))
             if missing.IsEmpty then None
             else Some {Gate="construction-connectivity";Outcome="reject";Code="unproved-rigid-path";Diagnostics=missing |> List.map _.Id}
 
@@ -336,26 +337,37 @@ module WalkerConstructionTheory =
 
     let private placedMasses (request: WalkerPackagingRequest) (targets: WalkerComponentTarget list) =
         request.Balance |> Option.map (fun model ->
+            // Preserve the previous List.find first-match behavior at the DTO boundary.
+            let originals = request.Source.Bodies |> List.collect _.Parts
+                            |> List.rev |> List.map (fun p -> PartId.ofString p.Id,p) |> Map.ofList
+            let selectedParts = targets |> List.rev |> List.map (fun t -> PartId.ofString t.Placement.Id,t.Placement) |> Map.ofList
             model.Components |> List.map (fun mass ->
-                let original = request.Source.Bodies |> List.collect _.Parts |> List.find (fun p -> p.Id=mass.Part)
-                let selected = targets |> List.find (fun t -> t.Placement.Id=mass.Part) |> _.Placement
-                let offset = Vec3.subtract mass.CenterLdu original.Position
-                let local = Vec3.create (Vec3.dot offset original.Rotation.X)
-                                       (Vec3.dot offset original.Rotation.Y) (Vec3.dot offset original.Rotation.Z)
-                {mass with CenterLdu=Vec3.add selected.Position (Rotation.apply selected.Rotation local)}))
+                let original = originals[PartId.ofString mass.Part]
+                let selected = selectedParts[PartId.ofString mass.Part]
+                let before : RigidTransform<PartSpace, InstanceSpace> =
+                    RigidTransform.create (LDrawGeometry.point original.Position) original.Rotation
+                let after : RigidTransform<PartSpace, InstanceSpace> =
+                    RigidTransform.create (LDrawGeometry.point selected.Position) selected.Rotation
+                let center = LDrawGeometry.point mass.CenterLdu |> RigidTransform.inversePoint before
+                             |> RigidTransform.transformPoint after |> LDrawGeometry.rawPoint
+                {mass with CenterLdu=center}))
 
     let estimatedCenter (request: WalkerPackagingRequest) (targets: WalkerComponentTarget list) =
         request.Balance |> Option.map (fun model ->
             List.zip model.Components (placedMasses request targets |> Option.get)
             |> List.fold (fun center (before,after) ->
-                Vec3.add center (Vec3.scale (before.MassKg/model.TotalMassKg)
-                    (Vec3.subtract after.CenterLdu before.CenterLdu))) model.CenterOfMassLdu)
+                Point3.translate center (Displacement3.scale (before.MassKg/model.TotalMassKg)
+                    (Point3.difference (LDrawGeometry.point after.CenterLdu) (LDrawGeometry.point before.CenterLdu))))
+                (LDrawGeometry.point model.CenterOfMassLdu : Point3<InstanceSpace>)
+            |> LDrawGeometry.rawPoint)
 
     let balanceScore request targets =
         match request.Balance,estimatedCenter request targets with
         | Some model,Some center ->
-            let x = (center.X-model.SupportCenterLdu.X)/model.SupportHalfSpanLdu.X
-            let z = (center.Z-model.SupportCenterLdu.Z)/model.SupportHalfSpanLdu.Z
+            let delta : Displacement3<InstanceSpace> =
+                Point3.difference (LDrawGeometry.point center) (LDrawGeometry.point model.SupportCenterLdu)
+            let x = Displacement3.x delta/(model.SupportHalfSpanLdu.X*1.0<ldu>)
+            let z = Displacement3.z delta/(model.SupportHalfSpanLdu.Z*1.0<ldu>)
             x*x+z*z
         | _ -> 0.0
 
@@ -364,8 +376,10 @@ module WalkerConstructionTheory =
         | Some model,Some center,Some masses ->
             // Normalized horizontal point-mass inertia, not a complete mesh inertia tensor.
             masses |> List.sumBy (fun mass ->
-                let x = (mass.CenterLdu.X-center.X)/model.SupportHalfSpanLdu.X
-                let z = (mass.CenterLdu.Z-center.Z)/model.SupportHalfSpanLdu.Z
+                let delta : Displacement3<InstanceSpace> =
+                    Point3.difference (LDrawGeometry.point mass.CenterLdu) (LDrawGeometry.point center)
+                let x = Displacement3.x delta/(model.SupportHalfSpanLdu.X*1.0<ldu>)
+                let z = Displacement3.z delta/(model.SupportHalfSpanLdu.Z*1.0<ldu>)
                 mass.MassKg/model.TotalMassKg*(x*x+z*z))
         | _ -> 0.0
 
@@ -629,10 +643,10 @@ module WalkerConstructionTheory =
             match memo.TryGetValue cacheKey with
             | true,result -> result
             | _ ->
-                let byGoal = proof.Goals |> List.map (fun g -> g.Id,g) |> Map.ofList
+                let byGoal = proof.Goals |> List.map (fun g -> GoalId.ofString g.Id,g) |> Map.ofList
                 let result =
                     (frames.Value |> Result.mapError Blocked)
-                    |> Result.bind (resolve proof byGoal["frame"] "socket-preserving-scaffold")
+                    |> Result.bind (resolve proof byGoal[GoalId.ofString "frame"] "socket-preserving-scaffold")
                     |> Result.bind (fun frameSource ->
                         let sourceParts =
                             ((request.Source.Bodies |> List.collect _.Parts) @ (request.Source.Connections |> List.map _.Placement))
@@ -654,7 +668,7 @@ module WalkerConstructionTheory =
                             frameSource::repaired |> List.distinctBy identity |> List.map (fun source ->
                                 {Key=identity source;Parts=inherited source;Bodies=source.Bodies |> List.filter (fun b -> b.Body<>ground) |> List.map _.Body
                                  Cost=(if source=frameSource then 0.0 else 5.0);Value=source;Introduces=[];Bonds=[]})
-                        resolve proof byGoal["walking"] "import-or-feedback-link-and-pin-production" options)
+                        resolve proof byGoal[GoalId.ofString "walking"] "import-or-feedback-link-and-pin-production" options)
                     |> Result.bind (fun source ->
                         let targetKey = identity source
                         let options =
@@ -672,7 +686,7 @@ module WalkerConstructionTheory =
                          | Error gate -> Error(Blocked gate)
                          | Ok [] -> Error(FiniteDomainBlocked({Gate="motion-space";Outcome="reject";Code="no-motion-clear-component-placement";
                                                   Diagnostics=["No bounded stock-envelope target assignment avoids the complete reserved gait."]},[]))
-                         | Ok placements -> resolve proof byGoal["targets"] "place-components-outside-reserved-gait" placements)
+                         | Ok placements -> resolve proof byGoal[GoalId.ofString "targets"] "place-components-outside-reserved-gait" placements)
                         |> Result.bind (fun targets ->
                             let key = identity(source,targets)
                             let routes =
@@ -686,7 +700,7 @@ module WalkerConstructionTheory =
                             let alternatives = routes |> RankedCandidates.mapi (fun index route ->
                                 {Key=identity route.Drive;Parts=route.Drive.Gears |> List.map snd;Bodies=Set.toList driveBodies
                                  Cost=float index;Value=route;Introduces=detailGoals route;Bonds=[]})
-                            resolve proof byGoal["drive"] "required-spur-drive-with-optional-compound-output-planes" alternatives
+                            resolve proof byGoal[GoalId.ofString "drive"] "required-spur-drive-with-optional-compound-output-planes" alternatives
                             |> Result.map (fun route ->
                                 let baseGoals = rootGoals @ detailGoals route
                                 let additional = proof.Steps |> List.collect (fun step ->
@@ -699,7 +713,7 @@ module WalkerConstructionTheory =
                     |> Result.bind (fun (source,route) ->
                         let mutable unresolved = None
                         let mutable replayed = Set.ofList ["motor-layout";"frame";"walking";"targets";"drive"]
-                        let mutable preferred: Map<string,string> = Map.empty
+                        let mutable preferred: Map<GoalId,ChoiceId> = Map.empty
                         let mutable activeProblem = None
                         let mutable motorAdvice = false
                         let planning =
@@ -724,11 +738,11 @@ module WalkerConstructionTheory =
                                                     |> List.map (fun step -> step.Goal,step.Choice)
                                      let fixedBindings = proof.Steps |> List.filter (fun step -> not(goals.Contains step.Goal))
                                                          |> List.map (fun step -> step.Goal,step.Choice)
-                                     let fixedValues = Map.ofList fixedBindings
+                                     let fixedValues = ConstructionBindings.ofDto fixedBindings
                                      let choices = problem.Requirements |> List.collect (fun requirement ->
                                          requirement.Choices |> List.map (fun choice -> requirement.Goal,choice.Key)) |> Set.ofList
                                      let facts = conflicts |> List.filter (List.forall (fun ((goal,value) as binding) ->
-                                         if goals.Contains goal then choices.Contains binding else Map.tryFind goal fixedValues=Some value))
+                                         if goals.Contains goal then choices.Contains binding else ConstructionBindings.containsDto (goal,value) fixedValues))
                                      let key = identity(problem.Id,fixedBindings,facts)
                                      let cached =
                                          match jointPlans.TryGetValue key with
@@ -746,7 +760,7 @@ module WalkerConstructionTheory =
                                              jointPlans[key] <- selected,result
                                              result
                                      match result with
-                                     | JointPlanned assignments -> preferred <- Map.ofList assignments
+                                     | JointPlanned assignments -> preferred <- ConstructionBindings.ofDto assignments
                                      | JointBlocked(goals,_) ->
                                          preferred <- Map.empty
                                          motorAdvice <- not goals.IsEmpty && (goals |> List.forall (fun goal ->
@@ -755,7 +769,7 @@ module WalkerConstructionTheory =
                                      result})
                         let choose key rule bodies (alternatives: RankedCandidates<WalkerPlacement list>) =
                             if unresolved.IsSome then invalidOp "The realizer continued beyond an unresolved production."
-                            if not(byGoal.ContainsKey key) then invalidArg "checkpoint" $"Unknown construction obligation {key}."
+                            if not(byGoal.ContainsKey (GoalId.ofString key)) then invalidArg "checkpoint" $"Unknown construction obligation {key}."
                             let options = alternatives |> RankedCandidates.mapi (fun index parts ->
                                 let cost = parts |> List.sumBy (fun p ->
                                     if (Catalog.get p.Part).Connector.IsSome then
@@ -766,20 +780,20 @@ module WalkerConstructionTheory =
                                 {Key=identity parts;Parts=(if plannedMount then [] else parts);Bodies=bodies
                                  Cost=cost+float index;Value=index
                                  Introduces=(if plannedMount then [] else additionalBeamGoals key (parts |> List.map _.Id));Bonds=[]})
-                            let goal = byGoal[key]
+                            let goal = byGoal[GoalId.ofString key]
                             if goal.Kind="axle-stock" then
                                 axleDomains[(familyKey proof,key)] <- productionChoices goal rule options
                             let goal =
                                 if goal.Kind<>"mount-and-bearing" then goal
                                 else
                                     let prior = proof.Steps |> List.filter (fun step ->
-                                        replayed.Contains step.Goal && byGoal[step.Goal].Kind="mount-and-bearing")
+                                        replayed.Contains step.Goal && byGoal[GoalId.ofString step.Goal].Kind="mount-and-bearing")
                                                            |> List.map _.Goal
                                     {goal with Requires=goal.Requires @ prior}
                             match resolve proof goal rule options with
                             | Ok index -> replayed <- replayed.Add key;Some index
-                            | Error(Branch(goal,choices)) when preferred.ContainsKey key ->
-                                let value = preferred[key]
+                            | Error(Branch(goal,choices)) when preferred.ContainsKey (GoalId.ofString key) ->
+                                let value = ChoiceId.value preferred[GoalId.ofString key]
                                 if choices |> List.exists (fun choice -> choice.Step.Choice=value) then
                                     unresolved <- Some(GuidedBranch(goal,choices,value))
                                 else
@@ -796,7 +810,7 @@ module WalkerConstructionTheory =
                                 None
                             | Error branch -> unresolved <- Some branch;None
                         let physicalSteps = proof.Steps |> List.filter (fun step ->
-                            not(List.contains byGoal[step.Goal].Kind ["rigid-port-bonds";"rigid-path-to-frame"]))
+                            not(List.contains byGoal[GoalId.ofString step.Goal].Kind ["rigid-port-bonds";"rigid-path-to-frame"]))
                         let physicalKey = identity (source,route.Drive,physicalSteps)
                         let outcome =
                             match buildCache.TryGetValue physicalKey with
@@ -821,7 +835,7 @@ module WalkerConstructionTheory =
                             let implicated = gate.Diagnostics |> List.skip 1 |> Set.ofList
                             let bindings =
                                 physicalSteps |> List.filter (fun step ->
-                                    byGoal[step.Goal].Kind<>"mount-and-bearing"
+                                    byGoal[GoalId.ofString step.Goal].Kind<>"mount-and-bearing"
                                     || step.Parts |> List.exists implicated.Contains)
                                 |> List.map (fun step -> step.Goal,step.Choice)
                             if motorAdvice then
@@ -843,15 +857,15 @@ module WalkerConstructionTheory =
                         let placements =
                             (genome.Bodies |> List.collect _.Parts) @ genome.Mounts
                             @ (genome.Connections |> List.map _.Placement)
-                            |> List.map (fun p -> p.Id,p) |> Map.ofList
-                        let producers = proof.Steps |> List.collect (fun s -> s.Parts |> List.map (fun id -> id,s.Goal)) |> Map.ofList
-                        let frame = construction.RetainedFramePartIds |> List.map (fun id -> placements[id])
+                            |> List.map (fun p -> PartId.ofString p.Id,p) |> Map.ofList
+                        let producers = proof.Steps |> List.collect (fun s -> s.Parts |> List.map (fun id -> PartId.ofString id,GoalId.ofString s.Goal)) |> Map.ofList
+                        let frame = construction.RetainedFramePartIds |> List.map (fun id -> placements[PartId.ofString id])
                         let bondGoals = proof.Goals |> List.filter (fun g -> g.Kind="rigid-port-bonds")
                         let bondsResult = bondGoals |> List.fold (fun result bondGoal ->
                             result |> Result.bind (fun bonds ->
                                 let step = proof.Steps |> List.find (fun s -> s.Goal=bondGoal.Subject)
-                                let parts = step.Parts |> List.map (fun id -> placements[id])
-                                let targets = request.Targets |> List.map (fun t -> placements[t.Placement.Id])
+                                let parts = step.Parts |> List.map (fun id -> placements[PartId.ofString id])
+                                let targets = request.Targets |> List.map (fun t -> placements[PartId.ofString t.Placement.Id])
                                 let next = bracketBonds bondGoal.Subject parts frame targets
                                 let pins = parts |> List.filter (fun p -> (Catalog.get p.Part).Connector=Some FrictionPin)
                                 let unsupported = pins |> List.filter (fun pin -> not(next |> List.exists (fun b -> b.Connector=pin.Id)))
@@ -860,25 +874,25 @@ module WalkerConstructionTheory =
                                                    Diagnostics=unsupported |> List.map _.Id})
                                 else
                                     let dependencies = next |> List.collect (fun b -> [b.Connector;b.PartA;b.PartB])
-                                                       |> List.map (fun id -> producers[id])
+                                                       |> List.map (fun id -> GoalId.value producers[PartId.ofString id])
                                     let bondedGoal = {bondGoal with Requires=List.distinct(bondGoal.Requires @ dependencies)}
                                     let alternative =
                                         {Key=identity next;Parts=[];Bodies=[ground];Cost=0.0;Value=();Introduces=[];Bonds=next}
                                     resolve proof bondedGoal "coaxial-friction-pin-port-bonds" [alternative]
                                     |> Result.map (fun () -> bonds @ next))) (Ok [])
                         bondsResult |> Result.bind (fun bonds ->
-                            let roots = frame |> List.map _.Id |> Set.ofList
+                            let roots = frame |> List.map (_.Id >> PartId.ofString) |> Set.ofList
                             let connected = reachable roots bonds
                             let pathGoals = proof.Goals |> List.filter (fun g -> g.Kind="rigid-path-to-frame")
                             pathGoals |> List.fold (fun result pathGoal ->
                                 result |> Result.bind (fun () ->
-                                    if not(connected.Contains pathGoal.Subject) then
+                                    if not(connected.Contains (PartId.ofString pathGoal.Subject)) then
                                         Error(Blocked {Gate="construction-connectivity";Outcome="reject";Code="unproved-rigid-path"
                                                        Diagnostics=[pathGoal.Subject]})
                                     else
                                         let pathGoal = {pathGoal with Requires=List.distinct(pathGoal.Requires @ (bondGoals |> List.map _.Id))}
                                         let alternative =
-                                            {Key=identity (pathGoal.Subject,roots,bonds);Parts=[];Bodies=[ground];Cost=0.0
+                                            {Key=identity (pathGoal.Subject,roots |> Set.map PartId.value,bonds);Parts=[];Bodies=[ground];Cost=0.0
                                              Value=();Introduces=[];Bonds=[]}
                                         resolve proof pathGoal "compose-rigid-path-to-retained-frame" [alternative])) (Ok ())
                             |> Result.map (fun () -> construction)))

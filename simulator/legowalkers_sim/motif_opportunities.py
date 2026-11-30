@@ -94,7 +94,7 @@ def _advice(kind, context, recovered, pending, worsened):
 
 
 def simulation_contacts(versions):
-    from .evolution import evidence_invalidation
+    from .selection import evidence_invalidation
     groups, warnings = {}, []
     totals = Counter()
     for version in versions:

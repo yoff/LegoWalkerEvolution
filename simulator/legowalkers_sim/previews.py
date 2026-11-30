@@ -13,8 +13,9 @@ import tempfile
 import threading
 import time
 
-from .bridge import AdapterError
-from .evolution import ROOT
+from .errors import AdapterError
+from .selection import ROOT
+from .media_artifacts import candidate_source, require_unchanged
 
 
 def connect(directory):
@@ -45,9 +46,6 @@ def sync_jobs(db, directory):
         with db:
             db.execute("INSERT OR IGNORE INTO assembly_previews(design,status) VALUES (?,?)",
                        (row["design"], "complete" if complete else "queued"))
-            if complete:
-                db.execute("UPDATE assembly_previews SET status='complete',error=NULL WHERE design=?",
-                           (row["design"],))
 
 
 class PreviewController:
@@ -113,6 +111,7 @@ class PreviewController:
 
 def render(directory, design, library, blender):
     root = directory / "designs" / design
+    source = candidate_source(root / "candidate")
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="assembly-preview-", dir=root) as temporary:
         assets = Path(temporary) / "assets"
@@ -130,6 +129,7 @@ def render(directory, design, library, blender):
         image = assets / "walker-v2.png"
         if not image.is_file():
             raise AdapterError(f"No assembly image produced; see designs/{design}/assembly-preview.log.")
+        require_unchanged(root / "candidate", source)
         target = root / "assembly-render"
         target.mkdir(exist_ok=True)
         (assets / "metadata.json").replace(target / "metadata.json")
@@ -138,13 +138,14 @@ def render(directory, design, library, blender):
         (target / "preview-info.json").write_text(json.dumps({
             "preset": "thumbnail", "width": 480, "height": 300,
             "elapsedSeconds": elapsed, "simulationSteps": 0,
+            "source": source, "admissionEvidence": False,
         }) + "\n")
         return elapsed
 
 
 def run_worker(directory, library, blender):
     from .campaign import require_active
-    from .evolution import Archive
+    from .archive import Archive
     from .gallery import publish
 
     with contextlib.closing(connect(directory)) as db:

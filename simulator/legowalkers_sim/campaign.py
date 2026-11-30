@@ -16,7 +16,8 @@ import uuid
 
 from .archive_read import database, definition
 from .bridge import AdapterError
-from .evolution import canonical, evidence_invalidation, is_qualified, locked, now
+from .selection import canonical, evidence_invalidation, is_qualified, now
+from .archive import locked
 from .gallery import atomic_text, document, esc
 from .observations import observation_sources, reusable
 from .pipeline import qualified_walkers, recent_qualified
@@ -235,7 +236,7 @@ class CampaignController:
         return self.active.renderer
 
     def _stamp(self, directory=None, controller=None):
-        from .evolution import ROOT
+        from .selection import ROOT
         protocol = definition(directory or self.directory)
         paths = [ROOT / name for name in protocol.get("sourceSha256", {})]
         worker = (controller or self.active).worker_args

@@ -17,7 +17,7 @@ import numpy as np
 from .bridge import AdapterError, LDU_TO_METERS, PartParserCache, load_manifest, write_json
 from .cycles import cycle_plan
 from .evaluation import EvaluationOptions
-from .evolution import is_qualified
+from .selection import is_qualified
 from .ground import foot_regions
 from .support_surfaces import support_surfaces
 

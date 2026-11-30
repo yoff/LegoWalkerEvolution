@@ -463,6 +463,42 @@ module WalkerPackagingTests =
                      (WalkerPackaging.realize {request with Balance=Some invalid} 1).Head.Gates.Head.Code)
 
     [<Fact>]
+    let ``measured production balance retains rotated component arithmetic and ranking values exactly`` () =
+        let request = fixture ()
+        let originals = request.Source.Bodies |> List.collect _.Parts
+        let masses = request.Targets |> List.mapi (fun index target ->
+            let original = originals |> List.find (fun p -> p.Id=target.Placement.Id)
+            {Part=original.Id;MassKg=(0.04+float index*0.013)*1.0<kg>
+             CenterLdu=Vec3.add original.Position (Vec3.create 3.75 -8.125 11.5)})
+        let model =
+            {TotalMassKg=0.63<kg>;CenterOfMassLdu=Vec3.create 13.25 -61.5 44.75
+             SupportCenterLdu=Vec3.create -7.5 0 19.25;SupportHalfSpanLdu=Vec3.create 137.5 0 63.75
+             Components=masses;ScaffoldComponents=None}
+        let targets = request.Targets |> List.mapi (fun index target ->
+            {target with Placement={target.Placement with
+                                       Position=Vec3.add target.Placement.Position (Vec3.create 17.25 -12.5 6.75)
+                                       Rotation=Rotation.aroundZ (0.37+float index*0.21)}})
+        let moved = List.zip masses targets |> List.map (fun (mass,target) ->
+            let original = originals |> List.find (fun p -> p.Id=mass.Part)
+            let offset = Vec3.subtract mass.CenterLdu original.Position
+            let local = Vec3.create (Vec3.dot offset original.Rotation.X)
+                                   (Vec3.dot offset original.Rotation.Y) (Vec3.dot offset original.Rotation.Z)
+            {mass with CenterLdu=Vec3.add target.Placement.Position (Rotation.apply target.Placement.Rotation local)})
+        let expected = List.zip masses moved |> List.fold (fun center (before,after) ->
+            Vec3.add center (Vec3.scale (before.MassKg/model.TotalMassKg)
+                (Vec3.subtract after.CenterLdu before.CenterLdu))) model.CenterOfMassLdu
+        let request = {request with Balance=Some model}
+        Assert.Equal(expected, WalkerConstructionTheory.estimatedCenter request targets |> Option.get)
+        let x,z = (expected.X-model.SupportCenterLdu.X)/model.SupportHalfSpanLdu.X,
+                  (expected.Z-model.SupportCenterLdu.Z)/model.SupportHalfSpanLdu.Z
+        Assert.Equal(x*x+z*z, WalkerConstructionTheory.balanceScore request targets)
+        let inertia = moved |> List.sumBy (fun mass ->
+            let x,z = (mass.CenterLdu.X-expected.X)/model.SupportHalfSpanLdu.X,
+                      (mass.CenterLdu.Z-expected.Z)/model.SupportHalfSpanLdu.Z
+            mass.MassKg/model.TotalMassKg*(x*x+z*z))
+        Assert.Equal(inertia, WalkerConstructionTheory.inertiaScore request targets)
+
+    [<Fact>]
     let ``scaffold displacement adjusts measured mass before hardware balancing`` () =
         let request = fixture ()
         let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id

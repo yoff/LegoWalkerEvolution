@@ -452,6 +452,32 @@ def test_native_interrupted_trial_restarts_without_spending_another_slot(tmp_pat
         archive.db.close()
 
 
+def test_standalone_native_evaluation_uses_owned_interruption_and_same_slot_retry(tmp_path, monkeypatch):
+    source, data = native_fixture(tmp_path)
+    archive = initialized(tmp_path, source)
+    try:
+        mock_native(monkeypatch, archive, data)
+        evaluator = native_episode.evaluate
+        native_episode.stage_native(archive, source)
+        birth, design = archive.db.execute("SELECT id,design FROM births").fetchone()
+        manifest = archive.directory / "designs" / design / "candidate/manifest.json"
+
+        def interrupted(*args):
+            raise KeyboardInterrupt()
+
+        monkeypatch.setattr(native_episode, "evaluate", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            native_episode.evaluate_native_candidate(archive, birth, manifest, tmp_path, EvaluationOptions())
+        assert archive.counts() == {"interrupted": 1}
+        monkeypatch.setattr(native_episode, "evaluate", evaluator)
+        monkeypatch.setattr(native_episode, "screen_batch", lambda *args, **kwargs: {"results": []})
+        native_episode.search_native(archive, source, tmp_path, EvaluationOptions())
+        assert archive.counts() == {"complete": 1}
+        assert archive.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == 1
+    finally:
+        archive.db.close()
+
+
 def test_native_protocol_snapshots_inputs_and_detects_changed_programs(tmp_path):
     source, _ = native_fixture(tmp_path)
     archive = initialized(tmp_path, source)

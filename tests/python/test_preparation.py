@@ -53,7 +53,7 @@ def test_coordinator_contract_support_is_loaded_identity_not_disk_or_archive_ide
     coordinator.require_contract({PROTOCOL_FIELD: scientific_contract(2)})
     state = coordinator.snapshot()
     state["supportedContracts"].clear()
-    assert len(coordinator.snapshot()["supportedContracts"]) == 2
+    assert len(coordinator.snapshot()["supportedContracts"]) == 4
     stale = CoordinatorFreshness(sources={}, contracts=[scientific_contract(1)], read_sources=lambda: {})
     with pytest.raises(AdapterError, match="restart required"):
         stale.require_contract({PROTOCOL_FIELD: scientific_contract(2)})

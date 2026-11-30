@@ -23,8 +23,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def scientific_protocol():
+    contract = scientific_contract(source_revision=2)
     return {
-        PROTOCOL_FIELD: scientific_contract(),
+        PROTOCOL_FIELD: contract,
         "simulatorRevision": "pinned",
         "versions": dict.fromkeys(RUNTIME_PACKAGES, "1"),
         "evaluation": {"duration": 20, "short_gate": 0},
@@ -33,7 +34,7 @@ def scientific_protocol():
         "controller": {"model": "fixed"},
         "sourceSha256": {
             name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-            for name in SCIENTIFIC_SOURCES
+            for name in contract["sources"]
         },
     }
 
@@ -56,7 +57,7 @@ def test_current_scientific_tree_has_a_closed_local_import_manifest():
     verify_scientific_sources(scientific_protocol(), ROOT)
 
 
-@pytest.mark.parametrize("filename", SCIENTIFIC_SOURCES)
+@pytest.mark.parametrize("filename", scientific_contract(source_revision=2)["sources"])
 def test_every_scientific_dependency_is_required_and_changes_identity(filename):
     protocol = scientific_protocol()
     signature = scientific_signature(protocol)
@@ -89,13 +90,14 @@ def test_contract_cannot_be_weakened_or_reinterpreted(change):
     "from .unregistered_physics import solve",
     "import unregistered_physics",
 ])
-def test_unregistered_import_cannot_hide_behind_matching_checksums(tmp_path, statement):
+@pytest.mark.parametrize("module", ["motor.py", "storage.py"])
+def test_unregistered_import_cannot_hide_behind_matching_checksums(tmp_path, statement, module):
     protocol = scientific_protocol()
-    for name in SCIENTIFIC_SOURCES:
+    for name in protocol[PROTOCOL_FIELD]["sources"]:
         destination = tmp_path / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes((ROOT / name).read_bytes())
-    name = "simulator/legowalkers_sim/motor.py"
+    name = f"simulator/legowalkers_sim/{module}"
     destination = tmp_path / name
     destination.write_text(destination.read_text() + f"\n{statement}\n")
     protocol["sourceSha256"][name] = hashlib.sha256(destination.read_bytes()).hexdigest()
@@ -188,7 +190,7 @@ def installed_runtime(tmp_path, monkeypatch):
 
 def runtime_protocol():
     protocol = scientific_protocol()
-    protocol[PROTOCOL_FIELD] = scientific_contract(version=2)
+    protocol[PROTOCOL_FIELD] = scientific_contract(version=2, source_revision=2)
     protocol[RUNTIME_FIELD] = capture_scientific_runtime()
     return protocol
 
@@ -377,8 +379,25 @@ def test_v1_is_not_relabelled_and_ignores_new_runtime_evidence(installed_runtime
 
 def test_v1_signature_retains_the_original_serialization_and_scope():
     protocol = scientific_protocol()
+    protocol[PROTOCOL_FIELD] = scientific_contract()
     protocol["sourceSha256"] = dict.fromkeys(SCIENTIFIC_SOURCES, "a" * 64)
     assert scientific_signature(protocol) == "244a74d5d0d9355a7aa6bc893f2db85eac5bddfc2dd7fcb73554d05490fb6532"
+
+
+def test_original_source_closure_still_verifies_historical_snapshots(tmp_path):
+    protocol = scientific_protocol()
+    protocol[PROTOCOL_FIELD] = scientific_contract()
+    protocol["sourceSha256"] = {}
+    for name in SCIENTIFIC_SOURCES:
+        destination = tmp_path / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        content = b"# Historical scientific source fixture.\n"
+        destination.write_bytes(content)
+        protocol["sourceSha256"][name] = hashlib.sha256(content).hexdigest()
+    verify_scientific_snapshot(protocol, tmp_path)
+    signature = scientific_signature(protocol)
+    protocol["sourceSha256"]["simulator/legowalkers_sim/storage.py"] = "a" * 64
+    assert scientific_signature(protocol) == signature
 
 
 def test_bytecode_exclusion_does_not_hide_sourceless_runtime_binaries(installed_runtime):
@@ -448,7 +467,7 @@ def test_real_capture_freeze_and_fresh_frozen_process(tmp_path):
     from legowalkers_sim.pinned import verify_snapshot
 
     protocol = scientific_protocol()
-    protocol[PROTOCOL_FIELD] = scientific_contract(version=2)
+    protocol[PROTOCOL_FIELD] = scientific_contract(version=2, source_revision=2)
     protocol[RUNTIME_FIELD] = capture_scientific_runtime()
     protocol["versions"] = {
         name: protocol[RUNTIME_FIELD]["distributions"][name]["version"]

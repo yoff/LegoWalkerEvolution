@@ -16,12 +16,15 @@ import tempfile
 import uuid
 
 from .bridge import AdapterError, load_manifest, write_json
-from .evolution import Archive, canonical, locked, now, validate_search_manifest
+from .archive import Archive, locked
+from .selection import ROOT, canonical, now, validate_search_manifest
 from .bridge import logical_foot_count
 from .native_episode import _queue
 from .screening import GATE_ORDER, screen_batch
 from .screening_reports import screening_progress
 from .user_pool import POLICY
+from .media_artifacts import artifact_provenance
+from .pipeline import ActivityKind, ActivityStatus, PipelineActivity, geometry_provenance
 
 
 def identifier(value):
@@ -92,6 +95,8 @@ class Workbench:
                 CREATE TABLE IF NOT EXISTS portable_seed_imports(
                     source_archive TEXT PRIMARY KEY,source_birth INTEGER NOT NULL,
                     provenance TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS preview_jobs(
+                    node TEXT PRIMARY KEY,status TEXT NOT NULL,error TEXT,pid INTEGER NOT NULL);
             """)
 
     @contextlib.contextmanager
@@ -114,6 +119,13 @@ class Workbench:
 
     def state(self):
         with self.connect() as db:
+            for job in db.execute("SELECT node,pid FROM preview_jobs WHERE status='running'").fetchall():
+                try:
+                    os.kill(job["pid"], 0)
+                except ProcessLookupError:
+                    db.execute("UPDATE preview_jobs SET status='failed',error=? WHERE node=?",
+                               ("Assembly preview worker stopped; retry to refresh the saved preview.", job["node"]))
+            jobs = {row["node"]: dict(row) for row in db.execute("SELECT * FROM preview_jobs")}
             nodes = []
             for row in db.execute("SELECT * FROM nodes ORDER BY created,id"):
                 node = dict(row)
@@ -122,6 +134,12 @@ class Workbench:
                 node["physical"] = (path / "manifest.json").is_file()
                 node["preview"] = (path.parent / "assembly-render/walker-v2.png").is_file()
                 node["clearance"] = (path / "motion-clearance.json").is_file()
+                node["geometry"] = geometry_provenance({
+                    "design": node["id"],
+                    "previewArtifact": artifact_provenance(path.parent, path.parent / "assembly-render")})
+                job = jobs.get(node["id"])
+                node["activities"] = ([PipelineActivity(
+                    ActivityKind.PREVIEW, ActivityStatus(job["status"]), job["error"]).item] if job else [])
                 nodes.append(node)
             return {"workspaces": [dict(row) for row in db.execute("SELECT * FROM workspaces ORDER BY created DESC")],
                     "nodes": nodes, "contributions": [dict(row) for row in db.execute(
@@ -232,6 +250,9 @@ class Workbench:
                 target = self.candidate(node).parent / "assembly-render"
                 target.mkdir()
                 shutil.copy2(image, target / image.name)
+                info = image.parent / ("preview-info.json" if image.parent.name == "assembly-render" else "render-info.json")
+                if info.is_file():
+                    shutil.copy2(info, target / "preview-info.json")
             summary = {"operation": "fork", "sourceArchive": str(archive), "sourceBirth": birth,
                        "genotypeId": manifest["motion"]["genotypeId"], "dynamicTrials": 0}
             if portable_seed is not None:
@@ -505,7 +526,6 @@ class Workbench:
         if blender is None:
             raise AdapterError("Blender is unavailable; motion diagrams and model downloads remain available.")
         from .previews import render
-        from .evolution import ROOT
         import fcntl
         lock_path = ROOT / "output/.assembly-preview.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -516,9 +536,21 @@ class Workbench:
                 except BlockingIOError as error:
                     raise AdapterError("Another assembly preview is rendering; retry when it finishes.") from error
                 try:
-                    render(self.root, identifier(node), library, blender)
+                    with self.connect() as db:
+                        db.execute("INSERT OR REPLACE INTO preview_jobs VALUES (?,'running',NULL,?)",
+                                   (identifier(node), os.getpid()))
+                    try:
+                        render(self.root, identifier(node), library, blender)
+                    except (AdapterError, OSError, subprocess.SubprocessError) as error:
+                        with self.connect() as db:
+                            db.execute("UPDATE preview_jobs SET status='failed',error=? WHERE node=?",
+                                       (str(error), node))
+                        raise
+                    else:
+                        with self.connect() as db:
+                            db.execute("UPDATE preview_jobs SET status='complete',error=NULL WHERE node=?", (node,))
                 finally:
                     fcntl.flock(lock, fcntl.LOCK_UN)
-        except subprocess.SubprocessError as error:
+        except (OSError, subprocess.SubprocessError) as error:
             raise AdapterError(f"Assembly preview failed: {error}; see assembly-preview.log.") from error
         return {"node": node, "simulationSteps": 0}

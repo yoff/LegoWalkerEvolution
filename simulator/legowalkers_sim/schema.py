@@ -2,6 +2,25 @@
 
 from copy import deepcopy
 
+from .errors import AdapterError
+
+
+def logical_foot_count(manifest):
+    if manifest["grammarVersion"] in ("technic-motion-v2", "technic-motion-v3"):
+        return len(manifest["motion"]["logicalFeet"])
+    if manifest["grammarVersion"] == "technic-motion-v1":
+        raise AdapterError("This archived motion manifest has no logical foot grouping; regenerate it with the current compiler.")
+    return len(manifest["feet"])
+
+
+def candidate_file_names(candidate, manifest):
+    names = ["manifest.json", manifest["modelFile"], "program.json", "realization.json", "gates.json", "cycle.svg"]
+    names.extend(name for name in (
+        "construction.json", "grammar.json", "initial-ground-clearance.json", "motion-phases.json",
+        "motion-space.json", "construction-proof.json", "ground-plan.json")
+        if (candidate / name).is_file())
+    return names
+
 
 def record(fields, *, optional=()):
     return {

@@ -20,10 +20,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .bridge import AdapterError
 from .evaluation import EvaluationOptions
-from .evolution import Archive, Generator, ROOT, evidence_invalidation, locked, now, protocol_definition
+from .archive import Archive, locked
+from .selection import ROOT, evidence_invalidation, now
+from .evolution import Generator, protocol_definition
 from .gallery import birth_previews, category_anchors, collapsible_genes, document, media_directory, preview_first, publish, relative
 from .proposal_forest import campaign_snapshot, insert, snapshot
-from .parallel import worker_count
+from .trial_accounting import worker_count
 from .payload import load_profile
 from .rendering import RenderController
 from .pinned import verify_snapshot
@@ -182,7 +184,7 @@ class EpisodeController:
                      for path, kind in ((media_directory(design) / "walker-v2.png", "assembly"),
                                         (design / "candidate/cycle.svg", "motion-diagram"))
                      if path.is_file()), None)
-            from .parallel import attempt_summary
+            from .trial_accounting import attempt_summary
             cheap = attempt_summary(db)
             return {"running": running, "pid": job["pid"] if running else None,
                     "pausing": bool(job and job["status"] == "stopping"),

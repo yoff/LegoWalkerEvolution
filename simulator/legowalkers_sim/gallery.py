@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .cycles import MAX_DURATION, REQUIRED_CYCLES
-from .evolution import ROOT, category_descriptors, fitness, foot_count_categories, is_qualified
+from .selection import ROOT, category_descriptors, fitness, foot_count_categories, is_qualified
 from .proposal_forest import diagnostics, panel
 
 COLORS = ["#80baff", "#83ddac", "#e9bd78", "#ce9bfa", "#fa9aaa", "#73dbe4",
@@ -105,7 +105,7 @@ def esc(value):
 
 
 def display_result(row, protocol):
-    from .evolution import trusted_result
+    from .selection import trusted_result
     result = json.loads(row["result"])
     if protocol.get("grammarVersion") != "technic-fourbar-v5" and json.loads(row["genome"]).get("towWagon"):
         result["metrics"]["eligibleForRanking"] = False
@@ -188,6 +188,12 @@ The stable experiment dashboard carries unused allowance forward and keeps earli
 
 
 def media_directory(design):
+    renders = design / "renders"
+    if renders.is_dir():
+        for saved in sorted((path for path in renders.iterdir() if path.name.isdecimal()),
+                            key=lambda path: int(path.name), reverse=True):
+            if (saved / "walker-v2.png").is_file() and (saved / "walker-v2-anchored.mp4").is_file():
+                return saved
     rendered = design / "render"
     return rendered if (rendered / "walker-v2.png").exists() else design / "assembly-render"
 
@@ -246,6 +252,8 @@ def mutation_gallery():
 
 
 def media(design, page, embedded):
+    from .media_artifacts import artifact_provenance
+
     directory = media_directory(design)
     image = directory / "walker-v2.png"
     video = directory / "walker-v2-anchored.mp4"
@@ -260,6 +268,16 @@ def media(design, page, embedded):
     result = f'<img loading="lazy" alt="Generated LEGO design, initial assembly pose" src="{source(image, "image/png")}">'
     if video.exists():
         result += f'<video controls muted loop playsinline preload="none" poster="{source(image, "image/png")}"><source src="{source(video, "video/mp4")}" type="video/mp4"></video>'
+    artifact = artifact_provenance(design, directory)
+    if artifact["matchesCandidate"] is False:
+        note = "Saved media belongs to different candidate files; not the current geometry."
+    elif artifact["matchesCandidate"] is None:
+        note = "Legacy saved media without a candidate source binding; not asserted to be current geometry."
+    else:
+        note = "Saved media matches these candidate files; not construction-proof or admission evidence."
+    if artifact["evaluation"]:
+        note += f' Animation uses saved poses from trial {artifact["evaluation"]["trial"]}; no fitness is imported by a render.'
+    result += f'<p class="muted" data-media-provenance>{esc(note)}</p>'
     return result
 
 
@@ -486,6 +504,8 @@ def publish(archive):
 
 
 def _publish(archive):
+    from .pipeline import PipelineEntry, candidate_stages
+
     generated_at = datetime.now(timezone.utc).isoformat()
     run = archive.db.execute("SELECT * FROM run").fetchone()
     if run is None:
@@ -506,6 +526,28 @@ def _publish(archive):
     by_birth = {birth["id"]: birth for birth in births}
     evaluations = {row["birth"]: dict(row) for row in archive.db.execute("SELECT * FROM evaluations ORDER BY id")}
     evaluations.update({row["birth"]: row for row in rows if row.get("reused")})
+    tables = {row[0] for row in archive.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    events = dict(archive.db.execute("""SELECT birth,stage FROM pipeline_events
+        WHERE id IN (SELECT max(id) FROM pipeline_events GROUP BY birth)""")) if "pipeline_events" in tables else {}
+    prefixes = dict(archive.db.execute("SELECT birth,status FROM simulation_attempts")) if "simulation_attempts" in tables else {}
+    previews = {row["design"]: row for row in archive.db.execute("SELECT * FROM assembly_previews")} \
+        if "assembly_previews" in tables else {}
+    animations = {row["evaluation"]: row for row in archive.db.execute("SELECT * FROM render_jobs")} \
+        if "render_jobs" in tables else {}
+    projections = {}
+    for birth in births:
+        trial = evaluations.get(birth["id"])
+        preview = previews.get(birth["design"])
+        animation = animations.get(trial["id"]) if trial and not trial.get("reused") else None
+        recorded, stage = candidate_stages(
+            birth["status"], event=events.get(birth["id"]), trial=trial["status"] if trial else None,
+            prefix=prefixes.get(birth["id"]), running=run["status"] == "running")
+        projections[birth["id"]] = PipelineEntry.from_item({
+            "key": f"birth-{birth['id']}", "stage": stage, "recordedStage": recorded,
+            "previewStatus": preview["status"] if preview else None,
+            "previewError": preview["error"] if preview else None,
+            "animation": {"status": animation["status"], "error": animation["error"]} if animation else None,
+        }, running=run["status"] == "running").item
     counts = archive.counts()
     used = sum(counts.values())
     media_errors = {row["design"]: row["error"] for row in archive.db.execute("SELECT * FROM media_errors")}
@@ -639,7 +681,7 @@ def _publish(archive):
             else:
                 timing = f"Each trial: {evaluation['duration']:g} simulated seconds. "
             timing += f"{evaluation['settle']:g} s settling; {1000 * evaluation['timestep']:g} ms timesteps."
-        from .parallel import attempt_summary
+        from .trial_accounting import attempt_summary
         cheap = attempt_summary(archive.db)
         gate_panel = ""
         if cheap:
@@ -708,6 +750,14 @@ Revisited genomes share a design ID, not a fabricated new design; parent links c
                    for key, value in genes.items() if parent_genes.get(key) != value}
         body = f"""<a href="../preview.html">Back to all categories</a><h1>Birth {birth['id']}</h1>
 <p>{esc(birth['category'])} &middot; design {esc(birth['design'])}</p>"""
+        projection = projections[birth["id"]]
+        body += (f'<p data-candidate-lifecycle="{esc(projection["lifecycle"])}">Candidate lifecycle: '
+                 f'{esc(projection["lifecycle"])}; reported stage: {esc(projection["stage"])}. Saved publication snapshot.</p>')
+        for activity in projection["activities"]:
+            body += (f'<p data-candidate-activity="{esc(activity["kind"])}">'
+                     f'{esc(activity["kind"])}: {esc(activity["status"])}'
+                     f'{": " + esc(activity["error"]) if activity["error"] else ""}. '
+                     'Worker/media activity is separate from candidate lifecycle and qualification.</p>')
         body += birth_preview(archive.directory / "designs" / birth["design"], page)
         body += f"""<section class="panel"><h2>Ancestry</h2>{" &rarr; ".join(reversed(chain))}
 <p>Operator: {esc(birth['operation'])}; proposal seed: {birth['seed']}; status: {esc(birth['status'])}</p>

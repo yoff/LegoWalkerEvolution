@@ -32,6 +32,18 @@ let ``segment box distance checks segment interiors and outside corners`` () =
     let distance,_,_ = WalkerClearance.segmentBoxDistance (point 8 9 5) (point 8 9 5) lo hi
     Assert.Equal(5.0,distance,10)
 
+[<Fact>]
+let ``measured clearance kernels retain nearest points and degenerate bounds`` () =
+    let p x y z : Point3<WorldSpace> = Point3.create (x*1.0<ldu>) (y*1.0<ldu>) (z*1.0<ldu>)
+    let distance,a,b = WalkerClearance.segmentDistanceMeasured (p 0 0 0) (p 0 0 0) (p 3 4 0) (p 3 4 0)
+    Assert.Equal(5.0<ldu>, distance)
+    Assert.Equal(p 0 0 0, a)
+    Assert.Equal(p 3 4 0, b)
+    let distance,a,b = WalkerClearance.segmentBoxDistanceMeasured (p -10 3 4) (p 10 3 4) (p 0 0 0) (p 0 0 0)
+    Assert.Equal(5.0<ldu>, distance)
+    Assert.Equal(p 0 3 4, a)
+    Assert.Equal(p 0 0 0, b)
+
 let private synthetic depth =
     let first,second = "first","second"
     let program =

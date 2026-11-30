@@ -9,7 +9,8 @@ import subprocess
 import sys
 
 from .bridge import AdapterError, load_manifest, write_json
-from .evolution import Generator, ROOT
+from .selection import ROOT
+from .evolution import Generator
 from .native_episode import _queue
 
 

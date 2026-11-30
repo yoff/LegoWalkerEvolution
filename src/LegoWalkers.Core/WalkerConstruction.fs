@@ -186,12 +186,12 @@ module WalkerConstruction =
                 (Catalog.get pivot.Placement.Part).Connector<>Some FrictionlessPin
                 || not (members s.Program pivot |> List.exists (fun body -> List.contains body affected))
                 || pivotSupported s.Program candidate pivot)
-        if improvement<=1e-6 || not covered then [] else
+        if improvement<=1e-6<ldu> || not covered then [] else
         match WalkerRealization.compile s candidate with
         | Error _ -> []
         | Ok _ ->
             [{Genome=candidate;Motif="initial-foot-clearance-beam-fit";Pivot="";Members=[]
-              ClearanceImprovement=improvement;AffectedBodies=affected;LayerOffset=0.0}]
+              ClearanceImprovement=float improvement;AffectedBodies=affected;LayerOffset=0.0}]
 
     let private motif (before: WalkerPlacement) (after: WalkerPlacement) =
         if span after.Part < span before.Part then "smooth-pivot-shorter-pin"

@@ -20,8 +20,9 @@ from lego_technic_sim.physics.unit_builder import (
     PORT_POSITION_TOLERANCE, build_units_and_joints,
 )
 
-from .schema import MANIFEST_SCHEMA, MAX_FEET
+from .schema import MANIFEST_SCHEMA, MAX_FEET, logical_foot_count
 from .errors import AdapterError
+from .storage import write_json
 
 SIMULATOR_REVISION = "1b70ff4b6c567b3c8541d5ef8ff4c56b4be24a5b"
 LDU_TO_METERS = 0.0004
@@ -56,11 +57,6 @@ class JointPreservationError(AdapterError):
             + "; ".join(f"{pivot['connector']}: {', '.join(pivot['failures'])}" for pivot in failed),
             construction_connectivity=connectivity, joint_preservation=evidence,
             repair_hints={"kind": kind, "parts": sorted(parts), "bodies": bodies})
-
-
-def write_json(path: Path, value) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def _reject_constant(value):
@@ -378,14 +374,6 @@ def _validate_walker_metadata(data, by_part_id):
                 or (not sole and (len(patches) != 1 or patches[0]["position"][2] != choice["depth"]))
                 or (sole and (len(patches) != 4 or sorted(round(p["position"][2]-choice["depth"], 6) for p in patches) != [-10, -10, 10, 10]))):
             raise AdapterError("Walker foot choices differ from their physical contact regions.")
-
-
-def logical_foot_count(manifest):
-    if manifest["grammarVersion"] in ("technic-motion-v2", "technic-motion-v3"):
-        return len(manifest["motion"]["logicalFeet"])
-    if manifest["grammarVersion"] == "technic-motion-v1":
-        raise AdapterError("This archived motion manifest has no logical foot grouping; regenerate it with the current compiler.")
-    return len(manifest["feet"])
 
 
 def library_fingerprint(library: Path, part_names: list[str]) -> str:

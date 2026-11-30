@@ -31,6 +31,7 @@ def candidate(archive, token=0, parent=None, operation="test"):
     path = archive.directory / "designs" / design / "candidate"
     path.mkdir(parents=True, exist_ok=True)
     (path / "manifest.json").write_text("{}")
+    (path / "model.ldr").write_text("0 Test model\n")
     (path / "cycle.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     return birth, design
 
@@ -461,8 +462,8 @@ updateNavigation();
 assert.equal(collapsed.open,true);
 assert.equal(section.scrolled,true);
 assert.equal(pendingSectionHash,"");
-assert.deepEqual(navigation.children.map(a=>a.href),["#live-controls","#qualified-walkers",
-    "#animation-rendering","#pipeline-recent","#section-evolution-progress","#section-protocol-and-honest-limits"]);
+assert.deepEqual(navigation.children.map(a=>a.href),["#animation-rendering","#live-controls","#qualified-walkers",
+    "#pipeline-recent","#section-evolution-progress","#section-protocol-and-honest-limits"]);
 updateNavigation();
 assert.equal(navigation.children.length,6);
 assert.equal(headings[0].id,"section-evolution-progress");
@@ -497,6 +498,7 @@ assert.equal(card.prefix,"/versions/v0041/");
 assert.equal(card.collapsed,true);
 assert.match(card.children[0].textContent,/v0041.*20.00 mm\\/s.*0.400 m/);
 assert.equal(card.children[1].children[0].href,"/versions/v0041/designs/robot/render/walker.mp4");
+assert.match(card.children[1].children[0].textContent,/not source-bound to this result/);
 """
     subprocess.run(["node", "-e", harness], check=True, capture_output=True, text=True)
 
@@ -952,6 +954,8 @@ def test_birth_pages_pair_motion_diagram_with_available_render_and_animation(arc
     assert "Solved kinematics; not the full LEGO assembly or measured physics." in saved
     assert saved.index("<h2>Saved preview</h2>") < saved.index("<h2>Ancestry</h2>")
     assert ('<video controls' in saved) == (render == "render")
+    if render:
+        assert "Legacy saved media without a candidate source binding" in saved
     legacy_preview = ('<section class="panel"><h2>Saved preview</h2>'
                       + media(root, page, True) + "</section>") if render else ""
     legacy = document("Old birth", legacy_preview + '<section class="panel"><h2>Ancestry</h2></section>')
@@ -1045,6 +1049,62 @@ def test_still_render_uses_thumbnail_without_evaluation_and_publishes_only_small
     assert (info["width"], info["height"], info["simulationSteps"]) == (480, 300, 0)
     assert {path.name for path in target.iterdir()} == {"walker-v2.png", "metadata.json", "preview-info.json"}
     assert not list(target.parent.glob("assembly-preview-*")) and not archive.counts()
+    item, = snapshot(archive)["entries"]
+    assert item["geometry"]["preview"]["source"] == info["source"]
+    assert item["geometry"]["preview"]["matchesCandidate"] is True
+    (target.parent / "candidate/model.ldr").write_text("0 Changed candidate\n")
+    assert snapshot(archive)["entries"][0]["geometry"]["preview"]["matchesCandidate"] is False
+
+
+def test_still_changed_during_render_does_not_replace_the_previous_preview(archive, monkeypatch):
+    _, design = candidate(archive)
+    root = archive.directory / "designs" / design
+    target = root / "assembly-render"
+    target.mkdir()
+    (target / "walker-v2.png").write_bytes(b"previous")
+    def run(command, **options):
+        assets = Path(command[command.index("--assets") + 1])
+        assets.mkdir(parents=True, exist_ok=True)
+        (assets / "metadata.json").write_text("{}")
+        (assets / "walker-v2.png").write_bytes(b"new")
+        (root / "candidate/model.ldr").write_text("0 Changed while preparing\n")
+    monkeypatch.setattr(previews.subprocess, "run", run)
+    before = list(archive.db.iterdump())
+    with pytest.raises(AdapterError, match="Candidate changed"):
+        previews.render(archive.directory, design, archive.directory, Path(sys.executable))
+    assert (target / "walker-v2.png").read_bytes() == b"previous"
+    assert list(archive.db.iterdump()) == before
+
+
+def test_static_birth_publication_preserves_readiness_and_separate_failed_media(archive):
+    from legowalkers_sim.gallery import publish
+
+    birth, design = candidate(archive)
+    pipeline.record(archive, birth, "ready")
+    archive.db.execute("INSERT INTO assembly_previews VALUES (?,'failed','Refresh failed',NULL)", (design,))
+    archive.db.commit()
+    before = list(archive.db.iterdump())
+    publish(archive)
+    page = (archive.directory / "history" / f"{birth:04d}.html").read_text()
+    assert 'data-candidate-lifecycle="ready"' in page and "reported stage: paused" in page
+    assert 'data-candidate-activity="assembly-preview"' in page and "failed: Refresh failed" in page
+    assert list(archive.db.iterdump()) == before
+
+
+def test_saved_picture_cannot_complete_or_clear_a_failed_or_retried_preview_job(archive):
+    _, design = candidate(archive)
+    target = archive.directory / "designs" / design / "assembly-render"
+    target.mkdir()
+    (target / "walker-v2.png").write_bytes(b"retained")
+    archive.db.execute("INSERT INTO assembly_previews VALUES (?,'failed','Refresh failed',NULL)", (design,))
+    archive.db.commit()
+    controller = previews.PreviewController(archive.directory, archive.directory, None)
+    state = controller.status()
+    assert state["counts"] == {"failed": 1}
+    item, = snapshot(archive)["entries"]
+    assert item["previewError"] == "Refresh failed" and item["lifecycle"] == "pending"
+    assert controller.retry()["counts"] == {"queued": 1}
+    assert controller.status()["counts"] == {"queued": 1}
 
 
 def test_dashboard_status_includes_pipeline_and_keeps_missing_blender_explicit(tmp_path):

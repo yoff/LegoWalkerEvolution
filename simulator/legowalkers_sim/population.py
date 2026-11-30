@@ -5,7 +5,7 @@ import json
 import random
 
 from .bridge import AdapterError
-from .evolution import fitness, is_qualified
+from .selection import fitness, is_qualified
 from .provenance import read_upgrade
 
 

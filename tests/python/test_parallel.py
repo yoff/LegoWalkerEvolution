@@ -116,7 +116,7 @@ def test_child_failure_is_explicit_spent_and_does_not_discard_other_results(arch
     assert (archive.directory / "evaluations/0001.log").is_file()
 
 
-def test_dispatcher_interruption_stops_children_and_keeps_reserved_slots_spent(archive):
+def test_dispatcher_interruption_stops_children_and_keeps_slots_reserved_for_retry(archive):
     release = multiprocessing.get_context("spawn").Event()
     children = []
     with pytest.raises(KeyboardInterrupt):
@@ -133,6 +133,80 @@ def test_dispatcher_interruption_stops_children_and_keeps_reserved_slots_spent(a
     assert sum(archive.counts().values()) == 2
     assert archive.db.execute("SELECT budget FROM run").fetchone()[0] == 3
 
+
+def test_repeated_interruptions_keep_one_reservation_and_separate_partial_outputs(archive):
+    who = birth(archive)
+    trial = archive.reserve(who)
+    output = archive.directory / "evaluations" / f"{trial:04d}"
+    for number in (1, 2):
+        output.mkdir(parents=True)
+        (output / "partial.txt").write_text(f"partial {number}")
+        archive.finish(trial, error=f"Pause {number}", status="interrupted")
+        archive.restart_trial(trial, who)
+    archive.finish(trial, result())
+    assert archive.counts() == {"complete": 1}
+    histories = archive.db.execute("SELECT archived_output,error FROM evaluation_retries ORDER BY id").fetchall()
+    assert len(histories) == 2
+    for number, row in enumerate(histories, 1):
+        assert row["error"] == f"Pause {number}"
+        assert (archive.directory / row["archived_output"] / output.name / "partial.txt").read_text() == f"partial {number}"
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_retry_reuses_reserved_trial_preserves_partial_files_and_never_repeats_results(archive, workers):
+    who = birth(archive)
+    trial = archive.reserve(who)
+    output = archive.directory / "evaluations" / f"{trial:04d}"
+    output.mkdir(parents=True)
+    (output / "partial.txt").write_text("unfinished simulation")
+    output.with_suffix(".log").write_text("old worker log")
+    archive.finish(trial, error="Episode paused.", status="interrupted")
+    with archive.db:
+        archive.db.execute("UPDATE run SET budget=1")
+    with TrialPool(archive, workers, simulated_fixture) as pool:
+        assert pool.submit(who, SimpleNamespace(), None, retry=trial) == trial
+    assert archive.counts() == {"complete": 1}
+    assert archive.db.execute("SELECT budget FROM run").fetchone()[0] == 1
+    history = archive.db.execute("SELECT * FROM evaluation_retries").fetchone()
+    assert history["trial"] == trial and history["error"] == "Episode paused."
+    saved = archive.directory / history["archived_output"]
+    assert (saved / output.name / "partial.txt").read_text() == "unfinished simulation"
+    assert (saved / output.with_suffix(".log").name).read_text() == "old worker log"
+    assert (output / "result.json").is_file()
+    assert not archive.interrupted_trials()
+    before = dict(archive.db.execute("SELECT * FROM evaluations WHERE id=?", (trial,)).fetchone())
+    with TrialPool(archive, workers, simulated_fixture) as pool:
+        with pytest.raises(AdapterError, match="Only an interrupted trial"):
+            pool.submit(who, SimpleNamespace(), None, retry=trial)
+    assert dict(archive.db.execute("SELECT * FROM evaluations WHERE id=?", (trial,)).fetchone()) == before
+
+
+def test_dispatcher_retries_interrupted_native_trial_even_at_full_budget(tmp_path, monkeypatch):
+    from legowalkers_sim import discovery, native_episode
+    from test_native_discovery import Proposals, setup_discovery
+
+    source, _, value, _ = setup_discovery(tmp_path, monkeypatch, budget=1)
+    try:
+        evaluator = native_episode.evaluate
+        def interrupt(checked, output, options):
+            output.mkdir(parents=True)
+            (output / "partial-result.json").write_text("unfinished")
+            raise KeyboardInterrupt
+        monkeypatch.setattr(native_episode, "evaluate", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            discovery.search_discovery(value, Proposals(), source, tmp_path,
+                                       SimpleNamespace(payload_profile=None, cycle_aware=False), workers=1)
+        assert value.counts() == {"interrupted": 1}
+        monkeypatch.setattr(native_episode, "evaluate", evaluator)
+        original = dict(value.db.execute("SELECT id,birth,protocol FROM evaluations").fetchone())
+        measured = discovery.search_discovery(value, Proposals(), source, tmp_path,
+                                              SimpleNamespace(payload_profile=None, cycle_aware=False), workers=1)
+        assert measured["evaluations"] == {"complete": 1}
+        assert dict(value.db.execute("SELECT id,birth,protocol FROM evaluations").fetchone()) == original
+        assert value.db.execute("SELECT budget FROM run").fetchone()[0] == 1
+        assert value.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == 1
+    finally:
+        value.db.close()
 
 def test_native_discovery_fills_two_slots_with_sibling_realizations(tmp_path, monkeypatch):
     from legowalkers_sim import discovery, native_episode

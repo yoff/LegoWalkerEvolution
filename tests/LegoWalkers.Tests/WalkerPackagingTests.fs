@@ -67,6 +67,80 @@ module WalkerPackagingTests =
         Assert.Equal<WalkerPackagingRequest list>([gearedClock],WalkerConstructionTheory.motorLayoutOptions gearedClock)
 
     [<Fact>]
+    let ``inherited motor layout competes by score rather than being appended last`` () =
+        let program,genome = WalkerSeeds.fourBar 4
+        let screened = Realization.screen program 72 |> Result.defaultWith (Realization.json >> failwith)
+        let request = WalkerPackaging.rebuildRequest screened genome
+        let original = genome.Bodies |> List.collect _.Parts |> List.find (fun p -> p.Id=genome.MotorPart)
+        let massCenter = Vec3.add original.Position (Rotation.apply original.Rotation (Vec3.create 0 0 60))
+        let targets = request.Targets |> List.map (fun target ->
+            if target.Placement.Id=original.Id then
+                {target with Placement={target.Placement with Position={original.Position with Z=0.0}}
+                             ToleranceLdu=Vec3.create 0 0 1}
+            else target)
+        let model =
+            {TotalMassKg=1.0;CenterOfMassLdu=massCenter
+             SupportCenterLdu={original.Position with Z=60.0};SupportHalfSpanLdu=Vec3.create 100 0 100
+             Components=[{Part=original.Id;MassKg=1.0;CenterLdu=massCenter}];ScaffoldComponents=None}
+        let request = {request with Targets=targets;Balance=Some model}
+        Assert.NotEmpty(WalkerConstructionTheory.motorDriveOptions request)
+        let layouts = WalkerConstructionTheory.motorLayoutOptions request
+        Assert.True(layouts.Length>1)
+        Assert.Equal(request,layouts.Head)
+        Assert.Equal(0.0,WalkerConstructionTheory.layoutScore request request.Targets,9)
+        Assert.All(layouts.Tail,fun layout ->
+            Assert.True(WalkerConstructionTheory.layoutScore layout layout.Targets>0.0))
+        let blockedTargets = targets |> List.map (fun target ->
+            if target.Placement.Id=original.Id then
+                {target with Placement={target.Placement with Position=Vec3.add target.Placement.Position (Vec3.create 1 0 0)}}
+            else target)
+        let blocked =
+            {request with Targets=blockedTargets
+                          Balance=Some {model with SupportCenterLdu=Vec3.add model.SupportCenterLdu (Vec3.create 1 0 0)}}
+        Assert.Empty(WalkerConstructionTheory.motorDriveOptions blocked)
+        Assert.Equal(0.0,WalkerConstructionTheory.layoutScore blocked blocked.Targets,9)
+        let blockedLayouts = WalkerConstructionTheory.motorLayoutOptions blocked
+        Assert.Equal(layouts.Length,blockedLayouts.Length)
+        Assert.Equal(blocked,List.last blockedLayouts)
+
+    [<Fact>]
+    let ``early motor facing ranking uses bounded drive compatible placements not nominal offsets`` () =
+        let program,genome = WalkerSeeds.fourBar 4
+        let screened = Realization.screen program 72 |> Result.defaultWith (Realization.json >> failwith)
+        let request = WalkerPackaging.rebuildRequest screened genome
+        let original = genome.Bodies |> List.collect _.Parts |> List.find (fun p -> p.Id=genome.MotorPart)
+        let massCenter = Vec3.add original.Position (Rotation.apply original.Rotation (Vec3.create 0 0 60))
+        let model =
+            {TotalMassKg=1.0;CenterOfMassLdu=massCenter
+             SupportCenterLdu={original.Position with Z=90.0};SupportHalfSpanLdu=Vec3.create 100 0 100
+             Components=[{Part=original.Id;MassKg=1.0;CenterLdu=massCenter}];ScaffoldComponents=None}
+        let request = {request with Balance=Some model}
+        let layouts = WalkerConstructionTheory.motorLayoutOptions request
+        let motor (layout: WalkerPackagingRequest) =
+            layout.Targets |> List.find (fun target -> target.Placement.Id=original.Id) |> _.Placement
+        let selected = layouts.Head
+        Assert.Equal(request.Drive.Root,selected.Drive.Root)
+        Assert.Equal(-1.0,(motor selected).Rotation.Z.Z)
+        let forward = layouts |> List.find (fun layout ->
+            layout.Drive.Root=selected.Drive.Root && (motor layout).Rotation.Z.Z=1.0)
+        let forwardNominal = WalkerConstructionTheory.layoutScore forward forward.Targets
+        let selectedNominal = WalkerConstructionTheory.layoutScore selected selected.Targets
+        Assert.True(forwardNominal < selectedNominal)
+        let best layout =
+            WalkerConstructionTheory.targetOptions layout
+            |> List.filter (fun targets ->
+                not(List.isEmpty(WalkerConstructionTheory.motorDriveOptions {layout with Targets=targets})))
+            |> List.minBy (WalkerConstructionTheory.layoutScore layout)
+        let targets = best selected
+        Assert.Equal(0.09,WalkerConstructionTheory.layoutScore selected targets,9)
+        Assert.Equal(WalkerConstructionTheory.layoutScore forward (best forward),
+                     WalkerConstructionTheory.layoutScore selected targets,9)
+        Assert.NotEqual<WalkerComponentTarget list>(selected.Targets,targets)
+        Assert.Equal(-30.0,(motor selected).Position.Z)
+        Assert.Equal(Vec3.create 0 0 240,
+                     (selected.Targets |> List.find (fun target -> target.Placement.Id=original.Id)).ToleranceLdu)
+
+    [<Fact>]
     let ``compatibility propagation regenerates blocked truncated pools but reuses surviving routes`` () =
         let pin id x = {Id=id;Part="4459.dat";Color=8;Position=Vec3.create x 0 0
                         Rotation={X=Vec3.create 0 0 1;Y=Vec3.create 1 0 0;Z=Vec3.create 0 1 0}}

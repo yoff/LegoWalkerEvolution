@@ -356,6 +356,31 @@ def replacement_protocol():
 
 
 @pytest.mark.parametrize("workers", [1, 2])
+def test_promoted_interrupted_trial_retries_without_new_prefix_attempt_or_slot(tmp_path, workers):
+    archive = Archive(tmp_path)
+    archive.initialize(replacement_protocol(), 1, 42, False)
+    try:
+        birth = archive.record_birth(genome(), None, "test", [], "generated")[0]
+        with TrialPool(archive, workers, rejected_or_complete) as pool:
+            from legowalkers_sim.evolution import now
+            with archive.db:
+                attempt = archive.db.execute("""
+                    INSERT INTO simulation_attempts(birth,round,slot,status,started) VALUES (?,?,1,'running',?)
+                """, (birth, pool.round, now())).lastrowid
+            trial = archive.reserve(birth, attempt=attempt)
+            archive.finish(trial, error="Episode paused.", status="interrupted")
+            archive.recover()
+            assert pool.full
+            assert pool.submit(birth, SimpleNamespace(), options(), retry=trial) == trial
+        assert archive.counts() == {"complete": 1}
+        assert archive.db.execute("SELECT budget FROM run").fetchone()[0] == 1
+        attempts = archive.db.execute("SELECT id,trial,status FROM simulation_attempts").fetchall()
+        assert [tuple(row) for row in attempts] == [(attempt, trial, "complete")]
+        assert archive.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == 1
+    finally:
+        archive.db.close()
+
+@pytest.mark.parametrize("workers", [1, 2])
 @pytest.mark.parametrize("survives", [False, True])
 def test_replacement_cap_preserves_allowance_and_an_explicit_new_round_can_resume(tmp_path, workers, survives):
     archive = Archive(tmp_path)
@@ -457,7 +482,7 @@ def test_interruption_keeps_only_promoted_full_slots_spent(tmp_path, promoted):
                 raise KeyboardInterrupt
         assert archive.counts() == ({"interrupted": 1} if promoted else {})
         error = archive.db.execute("SELECT error FROM simulation_attempts").fetchone()[0]
-        assert ("Trial remains spent" in error) is promoted
+        assert ("restart on resume without another charge" in error) is promoted
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
         archive.recover()

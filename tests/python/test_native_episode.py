@@ -381,20 +381,24 @@ def test_native_resume_recovers_birth_created_before_trial_reservation(tmp_path,
         archive.db.close()
 
 
-def test_native_interrupted_trial_stays_spent_and_is_not_evaluated_twice(tmp_path, monkeypatch):
+def test_native_interrupted_trial_restarts_without_spending_another_slot(tmp_path, monkeypatch):
     source, data = native_fixture(tmp_path)
     archive = initialized(tmp_path, source)
     try:
         mock_native(monkeypatch, archive, data)
+        evaluator = native_episode.evaluate
         def interrupted(*args):
             raise KeyboardInterrupt()
         monkeypatch.setattr(native_episode, "evaluate", interrupted)
         with pytest.raises(KeyboardInterrupt):
             native_episode.search_native(archive, source, tmp_path, EvaluationOptions())
         assert archive.counts() == {"interrupted": 1}
+        monkeypatch.setattr(native_episode, "evaluate", evaluator)
         monkeypatch.setattr(native_episode, "screen_batch", lambda *args, **kwargs: {"results": []})
         native_episode.search_native(archive, source, tmp_path, EvaluationOptions())
-        assert archive.counts() == {"interrupted": 1}
+        assert archive.counts() == {"complete": 1}
+        assert archive.db.execute("SELECT budget FROM run").fetchone()[0] == 1
+        assert archive.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == 1
     finally:
         archive.db.close()
 

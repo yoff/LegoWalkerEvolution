@@ -92,7 +92,8 @@ class EpisodeController:
             return None
         terminal = {row[0] for row in db.execute("""
             SELECT DISTINCT b.design FROM births b
-            WHERE b.status!='generated' OR EXISTS(SELECT 1 FROM evaluations e WHERE e.birth=b.id)
+            WHERE b.status!='generated' OR EXISTS(
+                SELECT 1 FROM evaluations e WHERE e.birth=b.id AND (e.status!='interrupted' OR e.result IS NOT NULL))
         """)}
         return len(self.native_candidates - terminal)
 
@@ -156,6 +157,7 @@ class EpisodeController:
             running = self.observe(db)
             run = db.execute("SELECT * FROM run").fetchone()
             used = db.execute("SELECT count(*) FROM evaluations").fetchone()[0]
+            retries = db.execute("SELECT count(*) FROM evaluations WHERE status='interrupted' AND result IS NULL").fetchone()[0]
             job = db.execute("SELECT * FROM episodes ORDER BY id DESC LIMIT 1").fetchone()
             page = (self.directory / "index.html").stat()
             available = self.native_available(db)
@@ -186,9 +188,11 @@ class EpisodeController:
                     "paused": bool(job and job["status"] == "paused"),
                     "pauseFailed": bool(job and job["status"] == "pause-failed"),
                     "used": used, "budget": run["budget"], "remaining": run["budget"] - used,
+                    "retryableTrials": retries,
                     "finiteQueue": available is not None,
                     "canStart": not historical and self.resume_error is None and (available is None or available > 0),
-                    "nextEpisodeTrials": min(run["budget"]-used or self.episode_trials, available) if available is not None else run["budget"]-used or self.episode_trials,
+                    "nextEpisodeTrials": (min(run["budget"]-used+retries or self.episode_trials, available)
+                                         if available is not None else run["budget"]-used+retries or self.episode_trials),
                     "error": historical or (job["error"] if job and job["status"] == "pause-failed" else None)
                              or self.resume_error or (job["error"] if job else None), "log": job["log"] if job else None,
                     "cheapGate": cheap,
@@ -219,10 +223,11 @@ class EpisodeController:
                     db.execute("BEGIN IMMEDIATE")
                     run = db.execute("SELECT * FROM run").fetchone()
                     used = db.execute("SELECT count(*) FROM evaluations").fetchone()[0]
+                    retries = db.execute("SELECT count(*) FROM evaluations WHERE status='interrupted' AND result IS NULL").fetchone()[0]
                     available = self.native_available(db)
                     if available == 0:
                         raise AdapterError("All prepared native candidates have finished or spent their trial; no repeat is authorized.")
-                    budget = run["budget"] if used < run["budget"] else run["budget"] + self.episode_trials
+                    budget = run["budget"] if used < run["budget"] or retries else run["budget"] + self.episode_trials
                     if available is not None:
                         budget = min(budget, used + available)
                     db.execute("UPDATE run SET budget=?,status='ready',updated=? WHERE id=1", (budget, now()))

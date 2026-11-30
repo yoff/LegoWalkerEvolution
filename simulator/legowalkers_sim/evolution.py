@@ -164,6 +164,10 @@ class Archive:
                 result TEXT, error TEXT, started TEXT NOT NULL, completed TEXT);
             CREATE TABLE IF NOT EXISTS trial_workers(
                 trial INTEGER PRIMARY KEY REFERENCES evaluations(id), pid INTEGER NOT NULL, log TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS evaluation_retries(
+                id INTEGER PRIMARY KEY, trial INTEGER NOT NULL REFERENCES evaluations(id),
+                error TEXT, started TEXT NOT NULL, interrupted TEXT, archived_output TEXT NOT NULL,
+                restarted TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pipeline_events(
                 id INTEGER PRIMARY KEY, birth INTEGER NOT NULL REFERENCES births(id),
                 stage TEXT NOT NULL, detail TEXT NOT NULL, created TEXT NOT NULL);
@@ -354,6 +358,54 @@ class Archive:
             if cursor.rowcount != 1:
                 raise AdapterError("Only a running trial can be finalized; existing outcomes are immutable.")
 
+    def interrupted_trials(self):
+        return self.db.execute("""
+            SELECT e.id,e.birth,b.design FROM evaluations e JOIN births b ON b.id=e.birth
+            JOIN run r ON r.protocol=e.protocol
+            WHERE e.status='interrupted' AND e.result IS NULL ORDER BY e.id
+        """).fetchall()
+
+    def restart_trial(self, trial, birth):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute("""
+                SELECT e.* FROM evaluations e JOIN run r ON r.protocol=e.protocol
+                WHERE e.id=? AND e.birth=? AND e.status='interrupted' AND e.result IS NULL
+            """, (trial, birth)).fetchone()
+            if row is None:
+                raise AdapterError("Only an interrupted trial without a result can be retried under the same protocol.")
+            worker = self.db.execute("SELECT pid FROM trial_workers WHERE trial=?", (trial,)).fetchone()
+            if worker is not None:
+                try:
+                    os.kill(worker["pid"], 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise AdapterError(f"Simulation process {worker['pid']} for trial {trial} is still running.")
+            number = self.db.execute("SELECT count(*)+1 FROM evaluation_retries WHERE trial=?", (trial,)).fetchone()[0]
+            output = self.directory / "evaluations" / f"{trial:04d}"
+            if (output / "result.json").exists():
+                raise AdapterError("Recover the saved result before retrying this interrupted trial.")
+            saved = self.directory / "interrupted-evaluations" / f"{trial:04d}" / f"attempt-{number:04d}"
+            saved.mkdir(parents=True, exist_ok=True)
+            for path in (output, output.with_suffix(".log")):
+                if path.exists():
+                    path.rename(saved / path.name)
+            self.db.execute("""
+                INSERT INTO evaluation_retries(trial,error,started,interrupted,archived_output,restarted)
+                VALUES (?,?,?,?,?,?)
+            """, (trial, row["error"], row["started"], row["completed"],
+                  str(saved.relative_to(self.directory)), now()))
+            self.db.execute("""
+                UPDATE evaluations SET status='running',error=NULL,started=?,completed=NULL WHERE id=?
+            """, (now(), trial))
+            self.db.execute("DELETE FROM trial_workers WHERE trial=?", (trial,))
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='simulation_attempts'").fetchone():
+                self.db.execute("""
+                    UPDATE simulation_attempts SET status='promoted',pid=NULL,error=NULL,completed=NULL WHERE trial=?
+                """, (trial,))
+        return trial
+
     def recover(self):
         attempts = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='simulation_attempts'").fetchone()
         if attempts:
@@ -374,7 +426,13 @@ class Archive:
                                     (message, attempt["birth"]))
                 write_json(self.directory / "simulation-attempts" / f"{attempt['id']:04d}" / "error.json",
                            {"status": "interrupted", "error": message})
-        for row in self.db.execute("SELECT id,birth FROM evaluations WHERE status='running'").fetchall():
+        for row in self.db.execute("""
+            SELECT id,birth,status FROM evaluations
+            WHERE status='running' OR (status='interrupted' AND result IS NULL)
+        """).fetchall():
+            output = self.directory / "evaluations" / f"{row['id']:04d}"
+            if row["status"] == "interrupted" and not (output / "result.json").exists():
+                continue
             child = self.db.execute("SELECT pid FROM trial_workers WHERE trial=?", (row["id"],)).fetchone()
             if child is None and attempts:
                 child = self.db.execute("SELECT pid FROM simulation_attempts WHERE trial=?", (row["id"],)).fetchone()
@@ -406,10 +464,11 @@ class Archive:
                     result = json.loads(result_file.read_text())
                 except json.JSONDecodeError as error:
                     message = f"Interrupted trial left incomplete result JSON: {error}"
-                    self.finish(row["id"], error=message, status="interrupted")
+                    if row["status"] == "running":
+                        self.finish(row["id"], error=message, status="interrupted")
                     result_file.rename(output / "result-partial.json")
                     write_json(output / "error.json", {"status": "interrupted", "error": message})
-                    print(f"ERROR: {message}; trial remains spent.", file=sys.stderr)
+                    print(f"ERROR: {message}; reserved trial will restart on resume without another charge.", file=sys.stderr)
                     continue
                 birth = self.db.execute("""
                     SELECT b.design,d.genome FROM births b JOIN designs d ON d.id=b.design WHERE b.id=?
@@ -417,9 +476,16 @@ class Archive:
                 manifest = json.loads((self.directory / "designs" / birth["design"] / "candidate" / "manifest.json").read_text())
                 if result["compatibility"]["ldrawSha256"] != manifest["ldrawSha256"]:
                     raise AdapterError("Interrupted evaluation has a mismatched result checksum.")
-                self.finish(row["id"], result)
+                if row["status"] == "running":
+                    self.finish(row["id"], result)
+                else:
+                    with self.db:
+                        self.db.execute("""
+                            UPDATE evaluations SET status='complete',result=?,error=NULL,completed=?
+                            WHERE id=? AND status='interrupted' AND result IS NULL
+                        """, (canonical(result), now(), row["id"]))
             else:
-                error = "Interrupted after budget reservation; trial remains spent and is not simulated twice."
+                error = "Interrupted after budget reservation; retry on resume uses the same slot without another charge."
                 self.finish(row["id"], error=error, status="interrupted")
                 write_json(output / "error.json", {"status": "interrupted", "error": error})
         if attempts:
@@ -771,6 +837,9 @@ def search(archive, generator, library, options, blender=None):
     foot_only = foot_count_categories(protocol)
     per_category = run["budget"] // len(categories)
     try:
+        from .parallel import TrialPool
+        with TrialPool(archive, 1, evaluate, blender) as retries:
+            retries.retry_interrupted(library, options)
         for round_index in range(per_category):
             for index, (pairs, remote, towing) in enumerate(categories):
                 kind = category(category_genome(pairs, remote, towing), foot_only=foot_only)

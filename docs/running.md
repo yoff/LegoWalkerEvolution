@@ -29,12 +29,17 @@ The server shares a ten-second ancestry snapshot across tabs, invalidated early
 by a version or result-page change. Ancestry rendering does not hold the episode
 control lock; failed snapshot generation is reported rather than cached.
 An episode exit code of `-15` records a stopped worker, not a dashboard failure:
-interrupted reservations remain spent, and unused authorization is preserved.
+interrupted reservations remain allocated for a retry, and unused authorization is preserved.
 
 Use **Pause episode** before closing the computer. Wait for **Episode paused**:
 the dashboard stops the dispatcher and its owned worker/compiler processes,
-retains partial files, and records interrupted work without refunding reserved
-full trials. Unused authorization is preserved; waking or reopening the dashboard
+retains partial files, and records interrupted work. Resume restarts interrupted
+simulations from the beginning in the same reserved trial slots, without another
+charge or increasing the budget, even when no unreserved slots remain. Previous
+files and logs are retained under `interrupted-evaluations/`, with restart
+provenance in `evaluation_retries`. Completed results are never restarted.
+Ordinary simulation failures are not automatically retried. Unused authorization
+is preserved; waking or reopening the dashboard
 never resumes automatically. A persisted pause request is completed after a
 dashboard restart. Animation rendering has its own separate stop control.
 
@@ -311,7 +316,8 @@ shafts at the same signed angular rate as the inherited motor and both axial
 facings, preferring shafts near the feet's horizontal center. This reuses the
 transmission rerooting rules; the motor phase is set from the solved initial pose,
 and the full reference-body phase-equivalence check remains mandatory. Electrical
-speed, torque and input clock do not change. The original layout remains available;
+speed, torque and input clock do not change. The original layout is ranked together
+with generated alternatives rather than appended after them;
 zero motor placement tolerance or a non-unit input clock keeps the explicit fixed
 shaft and facing.
 Each selected layout has its own motion, geometry and support-planning caches.
@@ -326,6 +332,12 @@ not make them equivalent to a compact centered layout. This proxy excludes
 intrinsic part inertia, vertical spread and gait-dependent moving-link inertia;
 it is a construction preference, not a stability or dynamics gate. Without a
 mass estimate, the existing geometric/cost ordering is retained.
+Early root/facing ranking looks ahead over the existing bounded motor-position
+choices, including housing centering, and uses the best score with a compatible
+drive route. Layouts without such a route are ordered last, not removed.
+This does not commit a placement, move its tolerance bounds, or prove clearance
+against the eventual scaffold and reserved gait; later construction still checks
+those constraints and ranks complete hardware assignments.
 
 When a joint pool's unsat core contains only the two motor support obligations,
 the current layout yields to unpenalized pending layouts immediately. The advice

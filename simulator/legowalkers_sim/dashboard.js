@@ -83,7 +83,7 @@
         pause.textContent = "Pause episode";
         button.after(pause);
     }
-    pause.title = "Stop episode workers. Reserved trials remain spent; unused allowance is retained. Rendering has separate controls.";
+    pause.title = "Stop episode workers. Interrupted trials restart on Resume in the same slots without another charge. Rendering has separate controls.";
     const status = document.getElementById("worker-status");
     const error = document.getElementById("worker-error");
     const log = document.getElementById("worker-log");
@@ -917,7 +917,7 @@
             ? "Pause failed. Keep the computer awake and retry; Resume is blocked until shutdown and recovery finish."
             : state.running
             ? `Episode running in dispatcher ${state.pid}. ${state.activeTrials.length} full simulations${state.cheapGate ? ` and ${state.cheapGate.counts.running ?? 0} cheap prefixes` : ""}; ${state.simulationWorkers} worker slots available. Chat can remain idle or be closed.`
-            : `${state.paused ? "Episode paused." : "Worker idle."} ${state.used} of ${state.budget} authorized ${state.cheapGate ? "full-simulation" : "trial"} slots spent. No episode starts automatically.`;
+            : `${state.paused ? "Episode paused." : "Worker idle."} ${state.used} of ${state.budget} authorized ${state.cheapGate ? "full-simulation" : "trial"} slots allocated.${state.retryableTrials ? ` ${state.retryableTrials} interrupted trial(s) will restart on Resume without another charge.` : ""} No episode starts automatically.`;
         if (state.notice && !state.running) status.textContent += ` ${state.notice}`;
         renderPipeline(state);
         renderQualified(state.pipeline.qualified);

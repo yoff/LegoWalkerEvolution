@@ -112,7 +112,7 @@ def test_runtime_snapshot_keeps_hash_verified_sources_and_binaries(archive, tmp_
         freeze_runtime(archive, protocol, generator)
 
 
-def test_budget_counts_failed_and_interrupted_trials_without_repeating_them(archive):
+def test_budget_keeps_interrupted_reservations_without_authorizing_new_trials(archive):
     for i in range(12):
         birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
         trial = archive.reserve(birth)
@@ -127,6 +127,34 @@ def test_budget_counts_failed_and_interrupted_trials_without_repeating_them(arch
         archive.reserve(birth)
     assert sum(archive.counts().values()) == 12
 
+
+def test_retry_refuses_live_worker_and_preserves_interrupted_evidence(archive):
+    birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
+    trial = archive.reserve(birth)
+    archive.finish(trial, error="Paused", status="interrupted")
+    with archive.db:
+        archive.db.execute("INSERT INTO trial_workers VALUES (?,?,?)", (trial, os.getpid(), "worker.log"))
+    with pytest.raises(AdapterError, match="still running"):
+        archive.restart_trial(trial, birth)
+    assert archive.counts() == {"interrupted": 1}
+    assert archive.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == 0
+
+
+def test_retry_recovery_keeps_saved_valid_result_instead_of_resimulating(archive):
+    birth, design = archive.record_birth(genome(), None, "founder", [], "generated")
+    trial = archive.reserve(birth)
+    measured = result()
+    measured["compatibility"] = {"ldrawSha256": "a"*64}
+    write_json(archive.directory / "designs" / design / "candidate/manifest.json", {"ldrawSha256": "a"*64})
+    write_json(archive.directory / "evaluations" / f"{trial:04d}" / "result.json", measured)
+    archive.finish(trial, error="Dispatcher stopped after result was written.", status="interrupted")
+    with pytest.raises(AdapterError, match="Recover the saved result"):
+        archive.restart_trial(trial, birth)
+    archive.recover()
+    assert archive.counts() == {"complete": 1}
+    assert not archive.interrupted_trials()
+    assert json.loads(archive.db.execute("SELECT result FROM evaluations").fetchone()[0]) == measured
+    assert archive.db.execute("SELECT count(*) FROM evaluation_retries").fetchone()[0] == 0
 
 def test_cheap_rejections_duplicates_and_qualification_do_not_create_false_champions(archive):
     root, _ = archive.record_birth(genome(), None, "founder", [], "generation-rejected", "<script>bad</script>")
@@ -263,7 +291,7 @@ def test_invalid_payload_profiles_are_explicit_errors(tmp_path):
             load_profile(path)
 
 
-def test_incomplete_result_json_is_preserved_and_interruption_stays_spent(archive):
+def test_incomplete_result_json_is_preserved_and_slot_stays_reserved_for_retry(archive):
     birth, _ = archive.record_birth(genome(), None, "founder", [], "generated")
     trial = archive.reserve(birth)
     output = archive.directory / "evaluations" / f"{trial:04d}"

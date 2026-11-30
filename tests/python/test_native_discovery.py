@@ -363,7 +363,7 @@ def test_native_discovery_bounds_are_persistent_and_pause_without_fabricated_tri
         archive.db.close()
 
 
-def test_native_interrupted_slot_and_proposal_are_not_replayed(tmp_path, monkeypatch):
+def test_native_retry_still_requires_construction_and_does_not_replay_proposals(tmp_path, monkeypatch):
     source, _, archive, calls = setup_discovery(tmp_path, monkeypatch, budget=1)
     try:
         native_episode.stage_native(archive, source)
@@ -372,7 +372,8 @@ def test_native_interrupted_slot_and_proposal_are_not_replayed(tmp_path, monkeyp
         archive.db.execute("""INSERT INTO native_proposals(parent,seed,attempt,after_trial,status,created)
                               VALUES (?,42,0,0,'running','unit-test')""", (birth,))
         archive.db.commit()
-        discovery.search_discovery(archive, Proposals(), source, tmp_path, EvaluationOptions())
+        with pytest.raises(AdapterError, match="requires current motion-first construction"):
+            discovery.search_discovery(archive, Proposals(), source, tmp_path, EvaluationOptions())
         assert not calls and archive.counts() == {"interrupted": 1}
         assert archive.db.execute("SELECT status FROM native_proposals").fetchone()[0] == "interrupted"
     finally:

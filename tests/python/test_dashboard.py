@@ -511,7 +511,7 @@ def test_running_gallery_preview_availability_updates_without_starting_rendering
         archive.db.close()
 
 
-def test_native_dashboard_recovers_spent_interrupted_slot_without_authorizing_a_repeat(tmp_path, monkeypatch):
+def test_native_dashboard_resumes_interrupted_trial_without_increasing_authorization(tmp_path, monkeypatch):
     from test_native_episode import native_fixture
     from legowalkers_sim import native_episode
     source, data = native_fixture(tmp_path)
@@ -525,10 +525,10 @@ def test_native_dashboard_recovers_spent_interrupted_slot_without_authorizing_a_
         archive.reserve(archive.db.execute("SELECT id FROM births").fetchone()[0])
         process.poll = lambda: 2
         state = controller.status()
-        assert not state["running"] and not state["canStart"]
+        assert not state["running"] and state["canStart"] and state["retryableTrials"] == 1
         assert archive.counts() == {"interrupted": 1}
-        with pytest.raises(AdapterError, match="no repeat"):
-            controller.start()
+        assert state["nextEpisodeTrials"] == 1
+        assert controller.start()["budget"] == state["budget"] == 1
     finally:
         archive.db.close()
 

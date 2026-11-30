@@ -78,11 +78,11 @@ POLICY = {
     "construction": {"version": "technic-construction-v11",
                      "motionFirstBuilder": {
                          "version": "sampled-motion-ground-reservation-v3",
-                         "theoryVersion": "walker-construction-theory-v36",
+                         "theoryVersion": "walker-construction-theory-v37",
                          "packagingVersion": "packaging-realization-v29",
                          "scaffold": "Search backbone relocations and stock reconnections to retained walking sockets; original chassis remains an alternative.",
                          "balance": "Prefer combined normalized COM centering and compact horizontal hardware mass distribution for motor roots/facings and joint payload layouts before support routing; not dynamic qualification.",
-                         "motorPlacement": "Same signed-rate shaft and axial facing choices precede scaffold search; retain inherited layout and preserve the reference gait and electrical control.",
+                         "motorPlacement": "Rank inherited and same signed-rate shaft/facing layouts together using their best bounded drive-compatible motor placement before scaffold search; preserve reference gait and electrical control and require all later gates.",
                          "motorMountMotifs": ["front-forward", "front-rearward", "rear-saddle"],
                          "fixedHardware": "Support parts must also clear fixed motor/payload stock envelopes; coaxial connector engagement remains permitted.",
                          "routing": "Reject unsafe bridge extensions before recursing, so obstructed prefixes cannot consume the complete-route candidate cap.",
@@ -544,6 +544,7 @@ def search_discovery(archive, generator, source, library, options, blender=None,
         rechecks = requalification_pending(archive)
         with TrialPool(archive, workers, evaluate, blender, renderer=render_representative) as pool:
             try:
+                pool.retry_interrupted(library, options)
                 if rechecks:
                     failures += _dispatch_requalification(archive, rechecks, library, options, pool, budget)
                 elif screening_workers > 1 or admissions:

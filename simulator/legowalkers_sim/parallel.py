@@ -199,6 +199,11 @@ class TrialPool:
         if trial is not None:
             self.archive.finish(trial, result if error is None else None, error=error,
                                 status="complete" if error is None else status)
+            if attempt is None and self.replacement:
+                with self.archive.db:
+                    self.archive.db.execute("""
+                        UPDATE simulation_attempts SET status=?,error=?,completed=? WHERE trial=?
+                    """, ("complete" if error is None else status, error, now(), trial))
         if attempt is not None:
             with self.archive.db:
                 self.archive.db.execute("UPDATE simulation_attempts SET status=?,error=?,completed=? WHERE id=?",
@@ -229,17 +234,35 @@ class TrialPool:
         print(f"Full trial {job.trial}: attempt {job.attempt} passed its cheap gate.", flush=True)
         publish(self.archive)
 
-    def submit(self, birth, checked, options):
+    def retry_interrupted(self, library, options):
+        from .bridge import check
+        from .native_episode import prepare_native_candidate
+
+        native = self.archive.protocol().get("grammarVersion") == "technic-motion-v3"
+        for row in self.archive.interrupted_trials():
+            while len(self.jobs) >= self.workers:
+                self.reap(block=True)
+            manifest = self.archive.directory / "designs" / row["design"] / "candidate/manifest.json"
+            checked = prepare_native_candidate(manifest, library, options)[0] if native else check(manifest, library)
+            self.submit(row["birth"], checked, options, retry=row["id"])
+        self.drain()
+
+    def submit(self, birth, checked, options, *, retry=None):
         from .gallery import publish
         from .motion_carry import require_construction
 
         require_construction(self.archive, birth, checked)
-        if self.exhausted:
+        if retry is None and self.exhausted:
             raise GateAttemptLimit("Cheap simulation gate attempt cap reached; unused full-simulation allowance is retained.")
-        if self.full:
+        if len(self.jobs) >= self.workers or (retry is None and self.full):
             raise AdapterError("Simulation pool is full; dispatch must wait for a completion.")
         trial, attempt = None, None
-        if self.replacement:
+        gated = self.replacement and retry is None
+        if retry is not None:
+            trial = self.archive.restart_trial(retry, birth)
+            output = self.archive.directory / "evaluations" / f"{trial:04d}"
+            print(f"Retrying interrupted trial {trial} in its existing slot; no additional charge.", flush=True)
+        elif self.replacement:
             from .evolution import now
             if options.short_gate <= 0:
                 raise AdapterError("Replacement accounting requires an enabled short simulation gate.")
@@ -262,7 +285,7 @@ class TrialPool:
         if self.workers == 1:
             try:
                 result = (self.evaluator(checked, output, options, on_gate_passed=lambda: self._promote(job))
-                          if self.replacement else self.evaluator(checked, output, options))
+                          if gated else self.evaluator(checked, output, options))
                 if not isinstance(result, dict):
                     raise AdapterError("Simulation did not return a result object.")
             except SimulationGateRejected as error:
@@ -284,7 +307,7 @@ class TrialPool:
         log = output.with_suffix(".log")
         log.parent.mkdir(parents=True, exist_ok=True)
         process = self.context.Process(target=_simulate,
-                                       args=(self.evaluator, checked, output, options, sender, log, self.replacement),
+                                       args=(self.evaluator, checked, output, options, sender, log, gated),
                                        daemon=True)
         started = False
         registered = False
@@ -368,6 +391,7 @@ class TrialPool:
                 job.receiver.close()
                 job.process.close()
             for job in remaining:
-                accounting = "Trial remains spent." if job.trial is not None else "No full-simulation slot was consumed."
+                accounting = ("Reserved trial will restart on resume without another charge." if job.trial is not None
+                              else "No full-simulation slot was consumed.")
                 self._finish(job.trial, job.birth, error=f"{message} {accounting}",
                              status="interrupted", attempt=job.attempt)

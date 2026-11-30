@@ -408,6 +408,7 @@ def search_native(archive, source: Path, library: Path, options, blender=None, *
         budget = archive.db.execute("SELECT budget FROM run WHERE id=1").fetchone()[0]
         with TrialPool(archive, workers, evaluate, blender, renderer=render_representative) as pool:
             try:
+                pool.retry_interrupted(library, options)
                 for entry in summary["generated"]:
                     pool.reap()
                     if sum(archive.counts().values()) >= budget or pool.exhausted:

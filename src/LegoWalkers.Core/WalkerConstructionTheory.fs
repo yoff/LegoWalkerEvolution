@@ -4,7 +4,7 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v36"
+    let version = "walker-construction-theory-v37"
     let familyStatesPerSlice = 16
     let familyKinds =
         ["motor-shaft-and-facing";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"
@@ -433,10 +433,19 @@ module WalkerConstructionTheory =
                                             ObsoletePartIds=Set.union removed (Set.ofList request.ObsoletePartIds) |> Set.toList}]
                 | _ -> rejected<-rejected+1;[])
         report "Ranking motor shaft and facing choices."
-        let ranked = layouts |> List.sortBy (fun layout ->
+        let rank layout =
             let placed = layout.Targets |> List.find (fun target -> target.Placement.Id=motor.Placement.Id) |> _.Placement
-            layoutScore layout layout.Targets,abs(placed.Position.X-centerX),placed.Rotation.Z.Z)
-        ranked @ [request] |> List.distinct
+            let unavailable,score =
+                match layout.Balance with
+                | None -> false,0.0
+                | Some _ ->
+                    report $"Ranking shaft {layout.Drive.Root}, facing {placed.Rotation.Z.Z:G}."
+                    targetOptions layout |> List.map (fun targets ->
+                        let routed = not(List.isEmpty (motorDriveOptions {layout with Targets=targets}))
+                        not routed,layoutScore layout targets)
+                    |> List.min
+            unavailable,score,abs(placed.Position.X-centerX),placed.Rotation.Z.Z
+        layouts @ [request] |> List.distinct |> List.sortBy rank
 
     let motorLayoutOptions request = motorLayoutOptionsProgressObserved None request
 

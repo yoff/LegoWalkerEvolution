@@ -2,7 +2,9 @@ namespace LegoWalkers
 
 open LegoWalkers
 open System.Text.Json
+open System.Text.Json.Nodes
 open System.Text.Json.Serialization.Metadata
+open Microsoft.FSharp.Data.UnitSystems.SI.UnitSymbols
 open Xunit
 
 module WalkerPackagingTests =
@@ -81,9 +83,9 @@ module WalkerPackagingTests =
                              ToleranceLdu=Vec3.create 0 0 1}
             else target)
         let model =
-            {TotalMassKg=1.0;CenterOfMassLdu=massCenter
+            {TotalMassKg=1.0<kg>;CenterOfMassLdu=massCenter
              SupportCenterLdu={original.Position with Z=60.0};SupportHalfSpanLdu=Vec3.create 100 0 100
-             Components=[{Part=original.Id;MassKg=1.0;CenterLdu=massCenter}];ScaffoldComponents=None}
+             Components=[{Part=original.Id;MassKg=1.0<kg>;CenterLdu=massCenter}];ScaffoldComponents=None}
         let request = {request with Targets=targets;Balance=Some model}
         Assert.NotEmpty(WalkerConstructionTheory.motorDriveOptions request)
         let layouts = WalkerConstructionTheory.motorLayoutOptions request
@@ -113,9 +115,9 @@ module WalkerPackagingTests =
         let original = genome.Bodies |> List.collect _.Parts |> List.find (fun p -> p.Id=genome.MotorPart)
         let massCenter = Vec3.add original.Position (Rotation.apply original.Rotation (Vec3.create 0 0 60))
         let model =
-            {TotalMassKg=1.0;CenterOfMassLdu=massCenter
+            {TotalMassKg=1.0<kg>;CenterOfMassLdu=massCenter
              SupportCenterLdu={original.Position with Z=90.0};SupportHalfSpanLdu=Vec3.create 100 0 100
-             Components=[{Part=original.Id;MassKg=1.0;CenterLdu=massCenter}];ScaffoldComponents=None}
+             Components=[{Part=original.Id;MassKg=1.0<kg>;CenterLdu=massCenter}];ScaffoldComponents=None}
         let request = {request with Balance=Some model}
         let layouts = WalkerConstructionTheory.motorLayoutOptions request
         let motor (layout: WalkerPackagingRequest) =
@@ -436,20 +438,49 @@ module WalkerPackagingTests =
                     Assert.True(along-10.0>=low-1e-6 && along+10.0<=high+1e-6)
 
     [<Fact>]
+    let ``measured balance masses retain the scalar JSON contract and enter current validation`` () =
+        let request = fixture ()
+        let wire =
+            {| totalMassKg=0.5;centerOfMassLdu=Vec3.create 100 -50 60
+               supportCenterLdu=Vec3.create 100 -50 60;supportHalfSpanLdu=Vec3.create 100 0 60
+               components=request.Targets |> List.map (fun target ->
+                   {| part=target.Placement.Id;massKg=0.05;centerLdu=target.Placement.Position |})
+               scaffoldComponents=(None: WalkerComponentMass list option) |}
+            |> Realization.json
+        let jsonOptions =
+            JsonSerializerOptions(PropertyNamingPolicy=JsonNamingPolicy.CamelCase,
+                                  UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)
+        let model = JsonSerializer.Deserialize<WalkerBalanceModel>(wire,jsonOptions)
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse wire,JsonNode.Parse(Realization.json model)))
+        WalkerConstructionTheory.start {request with Balance=Some model} "measured-balance-json" 8 4 |> ignore
+        let invalid = {model with TotalMassKg= -model.TotalMassKg}
+        Assert.Equal("invalid-balance-model",
+                     (WalkerPackaging.realize {request with Balance=Some invalid} 1).Head.Gates.Head.Code)
+
+    [<Fact>]
     let ``scaffold displacement adjusts measured mass before hardware balancing`` () =
         let request = fixture ()
         let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
         let rail = request.Source.Bodies |> List.find (fun b -> b.Body=ground) |> _.Parts |> List.find (fun p -> p.Id.StartsWith "rail-")
         let masses = request.Targets |> List.map (fun t ->
-            {Part=t.Placement.Id;MassKg=0.05;CenterLdu=t.Placement.Position})
-        let model = {TotalMassKg=0.5;CenterOfMassLdu=Vec3.create 100 -50 60
+            {Part=t.Placement.Id;MassKg=0.05<kg>;CenterLdu=t.Placement.Position})
+        let model = {TotalMassKg=0.5<kg>;CenterOfMassLdu=Vec3.create 100 -50 60
                      SupportCenterLdu=Vec3.create 100 -50 60;SupportHalfSpanLdu=Vec3.create 100 0 60
-                     Components=masses;ScaffoldComponents=Some [{Part=rail.Id;MassKg=0.1;CenterLdu=rail.Position}]}
+                     Components=masses;ScaffoldComponents=Some [{Part=rail.Id;MassKg=0.1<kg>;CenterLdu=rail.Position}]}
         let bodies = request.Source.Bodies |> List.map (fun b ->
             {b with Parts=b.Parts |> List.map (fun p -> if p.Id=rail.Id then {p with Position=Vec3.add p.Position (Vec3.create 40 -24 20)} else p)})
         let source = {request.Source with Bodies=bodies}
         let corrected = WalkerScaffold.balanceForSource {request with Balance=Some model} source |> Option.get
         Assert.Equal(Vec3.create 108 -54.8 64,corrected.CenterOfMassLdu)
+        let removalModel =
+            {model with ScaffoldComponents=Some [{Part=rail.Id;MassKg=0.1<kg>;CenterLdu=Vec3.create 0 -50 60}]}
+        let removedBodies = request.Source.Bodies |> List.map (fun body ->
+            {body with Parts=body.Parts |> List.filter (fun part -> part.Id<>rail.Id)})
+        let withoutRail = {request.Source with Bodies=removedBodies}
+        let removed = WalkerScaffold.balanceForSource {request with Balance=Some removalModel} withoutRail |> Option.get
+        Assert.True(removed.TotalMassKg=0.4<kg>)
+        Assert.Equal(Vec3.create 125 -50 60,removed.CenterOfMassLdu)
+        Assert.Empty removed.ScaffoldComponents.Value
 
     [<Fact>]
     let ``bounded target assignments retain centered and nominal motor branches despite payload combinations`` () =
@@ -526,10 +557,10 @@ module WalkerPackagingTests =
         let request = fixture ()
         let masses = request.Targets |> List.map (fun target ->
             let original = request.Source.Bodies |> List.collect _.Parts |> List.find (fun part -> part.Id=target.Placement.Id)
-            {Part=original.Id;MassKg=1.0;CenterLdu=original.Position})
+            {Part=original.Id;MassKg=1.0<kg>;CenterLdu=original.Position})
         let center = masses |> List.averageBy _.CenterLdu.X |> fun x ->
             Vec3.create x (masses |> List.averageBy _.CenterLdu.Y) (masses |> List.averageBy _.CenterLdu.Z)
-        let model = {TotalMassKg=3.0;CenterOfMassLdu=center;SupportCenterLdu=center
+        let model = {TotalMassKg=3.0<kg>;CenterOfMassLdu=center;SupportCenterLdu=center
                      SupportHalfSpanLdu=Vec3.create 100 0 100;Components=masses;ScaffoldComponents=None}
         let request = {request with Balance=Some model}
         let spread distance = request.Targets |> List.map (fun target ->
@@ -550,11 +581,11 @@ module WalkerPackagingTests =
         let targets = request.Targets |> List.map (fun t ->
             {t with ToleranceLdu=if t.Placement.Id=request.Source.MotorPart then Vec3.create 0 0 240 else Vec3.create 240 240 240})
         let model =
-            {TotalMassKg=0.5;CenterOfMassLdu=Vec3.create 80 -50 100
+            {TotalMassKg=0.5<kg>;CenterOfMassLdu=Vec3.create 80 -50 100
              SupportCenterLdu=Vec3.create 180 -50 60;SupportHalfSpanLdu=Vec3.create 150 0 100
              ScaffoldComponents=None
              Components=request.Targets |> List.map (fun t ->
-                let mass = if t.Placement.Id="payload-battery" then 0.2 elif t.Placement.Id=request.Source.MotorPart then 0.06 else 0.025
+                let mass = if t.Placement.Id="payload-battery" then 0.2<kg> elif t.Placement.Id=request.Source.MotorPart then 0.06<kg> else 0.025<kg>
                 let original = request.Source.Bodies |> List.collect _.Parts |> List.find (fun p -> p.Id=t.Placement.Id)
                 {Part=t.Placement.Id;MassKg=mass;CenterLdu=original.Position})}
         let request = {request with Targets=targets;Balance=Some model}
@@ -577,9 +608,11 @@ module WalkerPackagingTests =
         Assert.Equal(baseline.X+0.025/0.5*20.0,center.X,6)
         Assert.Equal(baseline.Z+0.06/0.5*20.0,center.Z,6)
         Assert.NotEqual<string>(WalkerConstructionTheory.scope request "balance",WalkerConstructionTheory.scope {request with Balance=None} "balance")
-        let invalid = {model with TotalMassKg=0.1}
+        let invalid = {model with TotalMassKg=0.1<kg>}
         Assert.Equal("invalid-balance-model",(WalkerPackaging.realize {request with Balance=Some invalid} 1).Head.Gates.Head.Code)
         for invalid in [Unchecked.defaultof<WalkerBalanceModel>
+                        {model with TotalMassKg=System.Double.NaN*1.0<kg>}
+                        {model with Components={model.Components.Head with MassKg=System.Double.PositiveInfinity*1.0<kg>}::model.Components.Tail}
                         {model with Components=Unchecked.defaultof<_>}
                         {model with Components=Unchecked.defaultof<_>::model.Components.Tail}] do
             Assert.Equal("invalid-balance-model",(WalkerPackaging.realize {request with Balance=Some invalid} 1).Head.Gates.Head.Code)

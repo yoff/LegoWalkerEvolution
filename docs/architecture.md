@@ -250,6 +250,24 @@ Protocol preparation still compares both expectations against the compiled F#
 policy and refuses a stale compiler before freezing runtime. This is a checked
 language boundary, not permission to relabel an old binary or historical result.
 
+### Measured balance masses
+
+`WalkerComponentMass.MassKg` and `WalkerBalanceModel.TotalMassKg` use F#'s standard
+`float<kg>` measure. Checked F# callers cannot substitute a coordinate, time value
+or unmeasured scalar as a mass. Mass sums retain kilograms; normalization produces
+dimensionless fractions for placement and inertia ranking. Scaffold adjustments
+retain measured mass-weighted coordinate components until normalizing back into
+the existing `Vec3` API, preserving the previous arithmetic order.
+
+Measures erase at the JSON/.NET boundary: existing numeric property names and
+values remain unchanged, including strict CLI deserialization. Serialized
+kilogram labels are still trusted unit declarations, not proof of truthful
+measurements. Existing positivity, finite-number and mass-budget checks remain
+mandatory; only finite-number inspection explicitly unwraps a measured mass.
+Geometry vectors, coordinate frames and the exploratory standalone planners
+remain unmeasured. This is a mass boundary, not complete dimensional analysis
+or an opaque validated balance-model type.
+
 ### Pipeline projection: lifecycle, activity and geometry authority
 
 The pipeline owns one typed projection for candidate lifecycle, reported worker
@@ -308,8 +326,9 @@ validated Python value. The remaining work is tracked by architectural boundary:
    obligations; checkpoint truth remains a trusted input.
 4. **Identities, scopes and units (started):** learned conflicts are scope-bound
    and scientific identities are namespaced. Python construction-version metadata
-   has one owner and a checked compiled boundary. Body/part/choice/protocol IDs,
-   units and coordinate spaces still need distinct types.
+   has one owner and a checked compiled boundary; balance-model masses use
+   kilograms in checked F# code. Body/part/choice/protocol IDs, geometry units and
+   coordinate spaces still need distinct types.
 5. **Trial state and ownership (started):** typed outcomes, ownership claims and
    SQLite constraints centralize reservation, promotion, interruption, retry and
    completion. Remaining integer compatibility APIs and nontransactional

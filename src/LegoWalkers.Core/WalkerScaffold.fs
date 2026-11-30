@@ -18,20 +18,28 @@ module WalkerScaffold =
                            |> List.map (fun p -> p.Id,p) |> Map.ofList
             let selected = (source.Bodies |> List.collect _.Parts) @ source.Mounts
                            |> List.map (fun p -> p.Id,p) |> Map.ofList
-            let mass,moment =
+            // Retain measured mass factors until normalization into the unitless Vec3 API.
+            let mass,momentX,momentY,momentZ =
                 Option.defaultValue [] model.ScaffoldComponents
-                |> List.fold (fun (total,moment) measured ->
+                |> List.fold (fun (total,mx,my,mz) measured ->
                     match Map.tryFind measured.Part selected with
-                    | None -> total-measured.MassKg,Vec3.subtract moment (Vec3.scale measured.MassKg measured.CenterLdu)
+                    | None ->
+                        total-measured.MassKg,
+                        mx-measured.MassKg*measured.CenterLdu.X,
+                        my-measured.MassKg*measured.CenterLdu.Y,
+                        mz-measured.MassKg*measured.CenterLdu.Z
                     | Some placed ->
                         let previous = original[measured.Part]
                         let offset = Vec3.subtract measured.CenterLdu previous.Position
                         let local = Vec3.create (Vec3.dot offset previous.Rotation.X)
                                                (Vec3.dot offset previous.Rotation.Y) (Vec3.dot offset previous.Rotation.Z)
                         let moved = Vec3.add placed.Position (Rotation.apply placed.Rotation local)
-                        total,Vec3.add moment (Vec3.scale measured.MassKg (Vec3.subtract moved measured.CenterLdu)))
-                    (model.TotalMassKg,Vec3.scale model.TotalMassKg model.CenterOfMassLdu)
-            {model with TotalMassKg=mass;CenterOfMassLdu=Vec3.scale (1.0/mass) moment
+                        let delta = Vec3.subtract moved measured.CenterLdu
+                        total,mx+measured.MassKg*delta.X,my+measured.MassKg*delta.Y,mz+measured.MassKg*delta.Z)
+                    (model.TotalMassKg,model.TotalMassKg*model.CenterOfMassLdu.X,
+                     model.TotalMassKg*model.CenterOfMassLdu.Y,model.TotalMassKg*model.CenterOfMassLdu.Z)
+            {model with TotalMassKg=mass
+                        CenterOfMassLdu=Vec3.create ((1.0/mass)*momentX) ((1.0/mass)*momentY) ((1.0/mass)*momentZ)
                         ScaffoldComponents=model.ScaffoldComponents |> Option.map (List.filter (fun c -> selected.ContainsKey c.Part))})
 
     let optionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =

@@ -3,6 +3,7 @@ namespace LegoWalkers
 open System
 open System.Collections.Generic
 open System.Text.Json.Serialization
+open Microsoft.FSharp.Data.UnitSystems.SI.UnitSymbols
 
 type WalkerComponentTarget = {
     Placement: WalkerPlacement
@@ -19,12 +20,12 @@ type WalkerDriveRealization = {
 
 type WalkerComponentMass = {
     Part: string
-    MassKg: float
+    MassKg: float<kg>
     CenterLdu: Vec3
 }
 
 type WalkerBalanceModel = {
-    TotalMassKg: float
+    TotalMassKg: float<kg>
     CenterOfMassLdu: Vec3
     SupportCenterLdu: Vec3
     SupportHalfSpanLdu: Vec3
@@ -383,18 +384,18 @@ module WalkerPackaging =
         let stockIds = (request.Drive.Gears @ request.Drive.Axles) |> List.map (snd >> _.Id)
         let invalidBalance = request.Balance |> Option.exists (fun model ->
             isNull(box model) || isNull(box model.Components)
-            || not(Double.IsFinite model.TotalMassKg) || model.TotalMassKg<=0.0
+            || not(Double.IsFinite(float model.TotalMassKg)) || model.TotalMassKg<=0.0<kg>
             || not(Vec3.finite model.CenterOfMassLdu && Vec3.finite model.SupportCenterLdu && Vec3.finite model.SupportHalfSpanLdu)
             || model.SupportHalfSpanLdu.X<=0.0 || model.SupportHalfSpanLdu.Z<=0.0
             || model.Components |> List.exists (fun c -> isNull(box c))
             || (model.Components |> List.map _.Part |> Set.ofList)<>expected || model.Components.Length<>3
-            || model.Components |> List.exists (fun c -> not(Double.IsFinite c.MassKg) || c.MassKg<=0.0 || not(Vec3.finite c.CenterLdu))
+            || model.Components |> List.exists (fun c -> not(Double.IsFinite(float c.MassKg)) || c.MassKg<=0.0<kg> || not(Vec3.finite c.CenterLdu))
             || model.ScaffoldComponents |> Option.exists (fun masses ->
                 isNull(box masses) || masses |> List.exists (fun c ->
-                    isNull(box c) || not(Double.IsFinite c.MassKg) || c.MassKg<=0.0 || not(Vec3.finite c.CenterLdu)
+                    isNull(box c) || not(Double.IsFinite(float c.MassKg)) || c.MassKg<=0.0<kg> || not(Vec3.finite c.CenterLdu)
                     || not(known.Contains c.Part) || expected.Contains c.Part)
                 || (masses |> List.map _.Part |> Set.ofList).Count<>masses.Length)
-            || ((model.Components @ Option.defaultValue [] model.ScaffoldComponents) |> List.sumBy _.MassKg)>model.TotalMassKg+1e-9)
+            || ((model.Components @ Option.defaultValue [] model.ScaffoldComponents) |> List.sumBy _.MassKg)>model.TotalMassKg+1e-9<kg>)
         if invalidBalance then
             Error(error "invalid-balance-model" ["Balance estimates require positive mass, finite centers/support spans and exactly the three hardware component masses."])
         elif targets.Length<>3 || Set.ofList targets<>expected then

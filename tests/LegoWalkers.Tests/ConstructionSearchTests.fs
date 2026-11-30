@@ -238,7 +238,10 @@ module ConstructionSearchTests =
     [<InlineData("let append (domain: BoundedCandidates<int>) = { domain with SelectedCandidates=[] }", "FS1093")>]
     [<InlineData("let unranked = RankedCandidates.bound 2 [] [3;1;2]", "FS0001")>]
     [<InlineData("let unbounded (domain: RankedCandidates<int>) = BoundedCandidates.mapi (fun index value -> index,value) domain", "FS0001")>]
-    let ``compiler protects construction evidence and validated witnesses`` source diagnostic =
+    [<InlineData("let misuse (model: WalkerBalanceModel) = { model with TotalMassKg=model.SupportHalfSpanLdu.X }", "FS0001")>]
+    [<InlineData("let misuse (component: WalkerComponentMass) = { component with MassKg=1.0<Microsoft.FSharp.Data.UnitSystems.SI.UnitSymbols.s> }", "FS0001")>]
+    [<InlineData("let misuse (component: WalkerComponentMass) = Vec3.scale component.MassKg component.CenterLdu", "FS0001")>]
+    let ``compiler protects construction contracts`` source diagnostic =
         let root = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__,"../.."))
         let start = ProcessStartInfo(Path.Combine(root,".tools/dotnet/dotnet"))
         start.WorkingDirectory <- root

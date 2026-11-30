@@ -183,6 +183,23 @@ callers, but the live production path does not consume that erased representatio
 Ranking is a soft policy, not pruning or evidence that the physical search space
 has been exhaustively enumerated.
 
+Placement selection now also uses an opaque `BoundedCandidates` domain. Bounding
+accepts only a finalized ranking, validates explicitly reserved alternatives,
+fills remaining capacity from the best other choices and preserves global rank.
+It records the selection limit, available enumerated count, reserved count and
+omitted count. Reservations cannot silently exceed the limit or refer to missing
+candidates. Identity-based merging retains the first occurrence before ranking,
+preserving existing duplicate semantics.
+
+Motor offsets retain the nominal placement within nine choices. Per-component
+limits remain nine motor and twelve other placements; complete assignments retain
+one representative per surviving motor placement within the existing limit of 32.
+The live target-production path keeps the bounded domain until it assigns costs
+in ranked order; list-returning helpers remain compatible. These counts describe
+the enumerated local domain after existing filters and upstream bounds, not all
+possible physical layouts. An omitted or empty bounded pool is not an independent
+proof of physical impossibility.
+
 ### Second milestone: explicit forward frame and qualification kernel
 
 New evaluations retain signed world-space measurements and select one fixed
@@ -272,9 +289,10 @@ saved results, checksums and restart provenance remain necessary for recovery.
 This milestone deliberately does not convert every search domain or every
 validated Python value. The remaining work is tracked by architectural boundary:
 
-1. **Ranked and bounded domains (started):** extend finalized domains beyond motor
-   layouts; represent truncation and reserved diversity explicitly, and enforce
-   ranking after domain merges and bounded selection.
+1. **Ranked and bounded domains (started):** motor layouts and bounded component
+   assignments finalize ranking before production priority; placement bounds
+   record truncation and reserved diversity explicitly. Extend this contract to
+   remaining scaffold, route and support domains.
 2. **Opaque validated values (started):** motion, realization and construction
    witnesses are protected; extend ownership to admitted candidates and completed
    observations without hiding editable input data.

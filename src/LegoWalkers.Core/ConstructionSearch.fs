@@ -4,13 +4,46 @@ open System
 
 type RankedCandidates<'candidate> = private RankedCandidates of 'candidate list
 
+type BoundedCandidates<'candidate> = private {
+    SelectedCandidates: 'candidate list
+    EnumeratedCandidateCount: int
+    MaximumCandidateCount: int
+    ReservedCandidateCount: int
+}
+with
+    member this.Count = this.SelectedCandidates.Length
+    member this.AvailableCount = this.EnumeratedCandidateCount
+    member this.Limit = this.MaximumCandidateCount
+    member this.ReservedCount = this.ReservedCandidateCount
+    member this.OmittedCount = this.AvailableCount-this.Count
+
 module RankedCandidates =
-    let create rank sources =
-        sources |> List.concat |> List.distinct |> List.sortBy rank |> RankedCandidates
+    let createBy identity rank sources =
+        sources |> List.concat |> List.distinctBy identity |> List.sortBy rank |> RankedCandidates
+
+    let create rank sources = createBy id rank sources
 
     let toList (RankedCandidates candidates) = candidates
 
     let mapi mapping (RankedCandidates candidates) = List.mapi mapping candidates
+
+    let bound limit reserved (RankedCandidates candidates) =
+        if limit<0 then invalidArg "limit" "A candidate limit cannot be negative."
+        let reserved = List.distinct reserved
+        if reserved.Length>limit then
+            invalidArg "reserved" "Reserved candidates exceed the candidate limit."
+        if reserved |> List.exists (fun candidate -> not(List.contains candidate candidates)) then
+            invalidArg "reserved" "Reserved candidates must belong to the ranked domain."
+        let others = candidates |> List.filter (fun candidate -> not(List.contains candidate reserved))
+                                |> List.truncate (limit-reserved.Length)
+        {SelectedCandidates=candidates |> List.filter (fun candidate ->
+            List.contains candidate reserved || List.contains candidate others)
+         EnumeratedCandidateCount=candidates.Length;MaximumCandidateCount=limit;ReservedCandidateCount=reserved.Length}
+
+module BoundedCandidates =
+    let toList (candidates: BoundedCandidates<'candidate>) = candidates.SelectedCandidates
+
+    let mapi mapping (candidates: BoundedCandidates<'candidate>) = List.mapi mapping candidates.SelectedCandidates
 
 type ConstructionGoal = {
     Id: string

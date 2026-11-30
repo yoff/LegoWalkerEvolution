@@ -458,16 +458,20 @@ module WalkerPackagingTests =
             {t with ToleranceLdu=if t.Placement.Id=request.Source.MotorPart then Vec3.create 0 0 240 else Vec3.create 240 240 240})
         let request = {request with Targets=targets}
         let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> failwith)
-        let options = WalkerConstructionTheory.motionTargetOptions request screened |> Result.defaultWith (Realization.json >> failwith)
+        let domain = WalkerConstructionTheory.motionTargetCandidates request screened |> Result.defaultWith (Realization.json >> failwith)
+        let options = domain |> BoundedCandidates.mapi (fun _ (_,targets) -> targets)
         let motor (targets: WalkerComponentTarget list) =
             targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement
-        Assert.InRange(options.Length,2,32)
+        Assert.Equal(32,domain.Limit)
+        Assert.Equal(32,options.Length)
+        Assert.True(domain.OmittedCount>0)
         Assert.Contains(options,fun targets -> motor targets=motor request.Targets)
         let center = request.Source.Feet |> List.averageBy _.Depth
         Assert.Contains(options,fun targets ->
             let bounds = motor targets |> WalkerMotionSpace.partEnvelope
             abs((bounds.Low.Z+bounds.High.Z)/2.0-center)<1e-6)
         Assert.True((options |> List.map motor |> List.distinct).Length>=5)
+        Assert.Equal(domain.ReservedCount,(options |> List.map motor |> List.distinct).Length)
 
     [<Fact>]
     let ``centered motor branch selects a compatible drive before mounting and support search`` () =
@@ -561,7 +565,8 @@ module WalkerPackagingTests =
         Assert.InRange(ranked.Length,1,32)
         let first = WalkerConstructionTheory.layoutScore request ranked.Head
         Assert.True(first<WalkerConstructionTheory.layoutScore request legacy.Head)
-        Assert.All(ranked,fun targets -> Assert.True(first<=WalkerConstructionTheory.layoutScore request targets+1e-9))
+        Assert.All(ranked |> List.pairwise,fun (before,after) ->
+            Assert.True(WalkerConstructionTheory.layoutScore request before<=WalkerConstructionTheory.layoutScore request after+1e-9))
         let positions =
             request.Targets |> List.map (fun t ->
                 let delta = if t.Placement.Id=request.Source.MotorPart then Vec3.create 0 0 20

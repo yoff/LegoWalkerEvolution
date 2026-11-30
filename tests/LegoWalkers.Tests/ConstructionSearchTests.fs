@@ -42,6 +42,34 @@ module ConstructionSearchTests =
         Assert.Empty(RankedCandidates.toList empty)
 
     [<Fact>]
+    let ``bounded candidates reserve diversity after merging and retain global production rank`` () =
+        let ranked = RankedCandidates.createBy fst snd
+                        [[("nominal",9);("generated",2);("other",3)]
+                         [("inherited",1);("generated",0)]]
+        let selected = ranked |> RankedCandidates.bound 3 [("nominal",9);("nominal",9)]
+        Assert.Equal<(string * int) list>(
+            [("inherited",1);("generated",2);("nominal",9)],BoundedCandidates.toList selected)
+        Assert.Equal<(int * string) list>(
+            [0,"inherited";1,"generated";2,"nominal"],
+            selected |> BoundedCandidates.mapi (fun index (name,_) -> index,name))
+        Assert.Equal(4,selected.AvailableCount)
+        Assert.Equal(3,selected.Count)
+        Assert.Equal(1,selected.ReservedCount)
+        Assert.Equal(1,selected.OmittedCount)
+
+    [<Fact>]
+    let ``bounded candidates reject impossible reservations and describe an empty selection`` () =
+        let ranked = RankedCandidates.create id [[1;2;3]]
+        for limit,reserved in [-1,[];1,[1;2];2,[4]] do
+            Assert.Throws<ArgumentException>(fun () -> RankedCandidates.bound limit reserved ranked |> ignore) |> ignore
+        let empty = ranked |> RankedCandidates.bound 0 []
+        Assert.Empty(BoundedCandidates.toList empty)
+        Assert.Equal(3,empty.OmittedCount)
+        let complete = ranked |> RankedCandidates.bound 5 [2]
+        Assert.Equal<int list>([1;2;3],BoundedCandidates.toList complete)
+        Assert.Equal(0,complete.OmittedCount)
+
+    [<Fact>]
     let ``blocked pool scheduling advice yields without pruning and survives checkpoint replay`` () =
         let state = seed [goal "layout" [] false;goal "support" ["layout"] false]
         let mutable alternateChecked = false
@@ -207,6 +235,9 @@ module ConstructionSearchTests =
     [<InlineData("let misuse (solver: Z3ConstructionSolver) (proof: ConstructionProof) (problem: ConstructionJointProblem) (hints: ConstructionRepairHint list) = solver.Plan(proof,hints,problem)", "FS0001")>]
     [<InlineData("let forged: WalkerPackagingConstruction = { WitnessScreened=Unchecked.defaultof<_>; WitnessRealized=Unchecked.defaultof<_>; WitnessAddedPartIds=[]; WitnessRetainedFramePartIds=[]; WitnessRemovedPartIds=[]; WitnessDerivation=[]; WitnessClearance=Unchecked.defaultof<_> }", "FS1093")>]
     [<InlineData("let replace (witness: WalkerPackagingConstruction) (realized: RealizedWalker) = { witness with WitnessRealized=realized }", "FS1093")>]
+    [<InlineData("let append (domain: BoundedCandidates<int>) = { domain with SelectedCandidates=[] }", "FS1093")>]
+    [<InlineData("let unranked = RankedCandidates.bound 2 [] [3;1;2]", "FS0001")>]
+    [<InlineData("let unbounded (domain: RankedCandidates<int>) = BoundedCandidates.mapi (fun index value -> index,value) domain", "FS0001")>]
     let ``compiler protects construction evidence and validated witnesses`` source diagnostic =
         let root = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__,"../.."))
         let start = ProcessStartInfo(Path.Combine(root,".tools/dotnet/dotnet"))

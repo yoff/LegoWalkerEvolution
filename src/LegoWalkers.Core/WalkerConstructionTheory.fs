@@ -285,17 +285,17 @@ module WalkerConstructionTheory =
                             {target with Placement={target.Placement with Position=Vec3.add target.Placement.Position delta}}
                         else target))
                 else None)
-        let ranked = request.Targets::shifted |> List.distinct |> List.sortBy (fun targets ->
+        let rank targets =
             let placed = targets |> List.find (fun t -> t.Placement.Id=motor.Placement.Id) |> _.Placement
             let bounds = WalkerMotionSpace.partEnvelope placed
             abs((bounds.Low.Z+bounds.High.Z)/2.0-center),
             gears |> List.sumBy (WalkerClearance.initialOverlapRisk placed),
             gears |> List.sumBy (fun gear ->
                 max 0.0 (30.0-abs(WalkerPackaging.motorSupportPlane placed-gear.Position.Z))),
-            Vec3.distance placed.Position motor.Placement.Position)
-        let retained = ranked |> List.truncate 8
-        if List.contains request.Targets retained then ranked |> List.truncate 9
-        else retained @ [request.Targets]
+            Vec3.distance placed.Position motor.Placement.Position
+        RankedCandidates.create rank [[request.Targets];shifted]
+        |> RankedCandidates.bound 9 [request.Targets]
+        |> BoundedCandidates.toList
 
     let motorDriveOptions (request: WalkerPackagingRequest) =
         let motor = request.Targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement
@@ -454,7 +454,7 @@ module WalkerConstructionTheory =
         ConstructionSearch.create (scope request oracleScope) (goals request) maximumStates maximumFrontier
         |> ConstructionSearch.withFamilyScheduling familyKinds familyStatesPerSlice
 
-    let motionTargetOptionsProgressObserved progress inspect (request: WalkerPackagingRequest) (screened: ScreenedMotion) =
+    let motionTargetCandidatesProgressObserved progress inspect (request: WalkerPackagingRequest) (screened: ScreenedMotion) =
         let walking = {request with Drive={request.Drive with Gears=[]}}
         WalkerPackaging.motionSpace walking screened |> Result.map (fun space ->
             let ground = screened.Program.Bodies |> List.find _.Grounded |> _.Id
@@ -495,10 +495,10 @@ module WalkerConstructionTheory =
                             abs delta.X<=target.ToleranceLdu.X && abs delta.Y<=target.ToleranceLdu.Y && abs delta.Z<=target.ToleranceLdu.Z)
                         |> List.map (fun delta -> {target with Placement={target.Placement with Position=Vec3.add target.Placement.Position delta}})
                         |> List.sortBy (fun t -> Vec3.distance t.Placement.Position target.Placement.Position,t.Placement.Position)
-                variants |> List.distinct
-                |> List.filter fits
-                |> List.truncate (if target.Placement.Id=request.Source.MotorPart then 9 else 12)
-                |> List.indexed)
+                variants |> List.distinct |> List.filter fits |> List.indexed
+                |> fun variants -> RankedCandidates.create fst [variants]
+                |> RankedCandidates.bound (if target.Placement.Id=request.Source.MotorPart then 9 else 12) []
+                |> BoundedCandidates.mapi (fun index (_,target) -> index,target))
             report "Combining compatible hardware placements."
             let combinations = choices |> List.fold (fun combinations variants ->
                 [for cost,chosen in combinations do
@@ -528,16 +528,21 @@ module WalkerConstructionTheory =
             let rank (cost,targets) = layoutScore request targets,cost,Realization.json targets
             report "Checking and ranking complete hardware assignments."
             let ranked =
-                combinations @ corrected |> List.distinctBy (snd >> Realization.json) |> List.filter (fun (_,targets) ->
+                [combinations;corrected] |> List.map (List.filter (fun (_,targets) ->
                     targets |> List.forall (fun target ->
                         WalkerMotionSpace.fitsFixed [target.Placement]
-                            (targets |> List.filter (fun other -> other.Placement.Id<>target.Placement.Id) |> List.map _.Placement)))
-                |> List.sortBy rank
-            let reserved = ranked |> List.distinctBy (fun (_,targets) ->
+                            (targets |> List.filter (fun other -> other.Placement.Id<>target.Placement.Id) |> List.map _.Placement))))
+                |> RankedCandidates.createBy (snd >> Realization.json) rank
+            let reserved = ranked |> RankedCandidates.toList |> List.distinctBy (fun (_,targets) ->
                 targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement)
-            let others = ranked |> List.filter (fun entry -> not(List.contains entry reserved))
-                               |> List.truncate (32-reserved.Length)
-            reserved @ others |> List.sortBy rank |> List.map snd)
+            ranked |> RankedCandidates.bound 32 reserved)
+
+    let motionTargetCandidates request screened =
+        motionTargetCandidatesProgressObserved None None request screened
+
+    let motionTargetOptionsProgressObserved progress inspect request screened =
+        motionTargetCandidatesProgressObserved progress inspect request screened
+        |> Result.map (BoundedCandidates.mapi (fun _ (_,targets) -> targets))
 
     let motionTargetOptionsObserved inspect request screened =
         motionTargetOptionsProgressObserved None inspect request screened
@@ -575,7 +580,7 @@ module WalkerConstructionTheory =
         let routeCache = Dictionary<string,(WalkerPlacement list * WalkerPlacement list) list>()
         let spaceCache = Dictionary<string,Result<WalkerMotionSpace.Space,GateDecision>>()
         let fitCache = Dictionary<string * string * WalkerPlacement,bool>()
-        let targetCache = Dictionary<string,Result<WalkerComponentTarget list list,GateDecision>>()
+        let targetCache = Dictionary<string,Result<BoundedCandidates<int * WalkerComponentTarget list>,GateDecision>>()
         let driveCache = Dictionary<string,WalkerPackagingRequest list>()
         let buildCache = Dictionary<string,Result<WalkerPackagingConstruction,GateDecision>>()
         let jointProblems = Dictionary<string,ConstructionJointProblem>()
@@ -652,11 +657,11 @@ module WalkerConstructionTheory =
                             match targetCache.TryGetValue targetKey with
                             | true,options -> options
                             | _ ->
-                                let options = motionTargetOptionsProgressObserved progress inspect
+                                let options = motionTargetCandidatesProgressObserved progress inspect
                                                   {request with Source=source;Balance=WalkerScaffold.balanceForSource request source} screened
                                 targetCache.Add(targetKey,options)
                                 options
-                        let placements = options |> Result.map (List.mapi (fun index targets ->
+                        let placements = options |> Result.map (BoundedCandidates.mapi (fun index (_,targets) ->
                             {Key=identity (targets |> List.map _.Placement);Parts=targets |> List.map _.Placement;Bodies=[ground]
                              Cost=float index;Value=targets;Introduces=[];Bonds=[]}))
                         (match placements with

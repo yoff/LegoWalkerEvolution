@@ -54,7 +54,7 @@ module WalkerMotifGallery =
                 |> List.filter (fun part -> selectedPins |> List.exists (fun p -> WalkerStructural.engaged p part))
                 |> List.map _.Id
             let ids = Set.ofList (focus before @ focus choice.Genome @ (selectedPins |> List.map _.Id))
-            let parts robot = robot.Assembly.Parts |> List.filter (fun p -> ids.Contains p.Id)
+            let parts (robot: RealizedWalker) = robot.Assembly.Parts |> List.filter (fun p -> ids.Contains p.Id)
             let beforeParts, afterParts = parts parent, parts child
             let changed = List.zip beforeParts afterParts |> List.choose (fun (a,b) -> if a <> b then Some a.Id else None)
             let schematic (part: PartInstance) =

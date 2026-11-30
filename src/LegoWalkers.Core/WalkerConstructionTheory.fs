@@ -376,7 +376,7 @@ module WalkerConstructionTheory =
         report "Preparing motor shaft and facing choices."
         let motor = request.Targets |> List.find (fun target -> target.Placement.Id=request.Source.MotorPart)
         let fixedLayout = motor.ToleranceLdu=Vec3.zero || request.Drive.MotorClockScale<>1.0
-        if fixedLayout then [request] else
+        if fixedLayout then RankedCandidates.create (fun _ -> ()) [[request]] else
         let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> invalidArg "motor-layout")
         let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
         let initial = screened.Frames.Head
@@ -445,9 +445,9 @@ module WalkerConstructionTheory =
                         not routed,layoutScore layout targets)
                     |> List.min
             unavailable,score,abs(placed.Position.X-centerX),placed.Rotation.Z.Z
-        layouts @ [request] |> List.distinct |> List.sortBy rank
+        RankedCandidates.create rank [layouts;[request]]
 
-    let motorLayoutOptions request = motorLayoutOptionsProgressObserved None request
+    let motorLayoutOptions request = motorLayoutOptionsProgressObserved None request |> RankedCandidates.toList
 
     let start request oracleScope maximumStates maximumFrontier =
         WalkerPackaging.validate request |> Result.defaultWith (Realization.json >> invalidArg "request")
@@ -936,7 +936,7 @@ module WalkerConstructionTheory =
         let expectedScope = scope request oracleScope
         let rootGoals = goals request
         let layoutGoal = rootGoals |> List.find (fun goal -> goal.Id="motor-layout")
-        let alternatives = lazy (motorLayoutOptionsProgressObserved progress request |> List.mapi (fun index layout ->
+        let alternatives = lazy (motorLayoutOptionsProgressObserved progress request |> RankedCandidates.mapi (fun index layout ->
             {Key=identity layout;Parts=[];Bodies=[];Cost=float index
              Value=layout;Introduces=[];Bonds=[]}))
         let expansions = Dictionary<string,ConstructionProof -> ConstructionNogood list -> ConstructionExpansion<WalkerPackagingConstruction>>()

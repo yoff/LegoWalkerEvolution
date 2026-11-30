@@ -30,6 +30,16 @@ module ConstructionSearchTests =
               goal "brace" ["frame"] false;goal "oracle" [] true]
 
     [<Fact>]
+    let ``ranked candidates merge inherited alternatives before assigning production priority`` () =
+        let domain = RankedCandidates.create snd [[("generated",2);("tied",2)];[("inherited",1);("generated",2)]]
+        Assert.Equal<(string * int) list>(
+            [("inherited",1);("generated",2);("tied",2)],RankedCandidates.toList domain)
+        Assert.Equal<(int * string) list>(
+            [0,"inherited";1,"generated";2,"tied"],RankedCandidates.mapi (fun index (name,_) -> index,name) domain)
+        let empty = RankedCandidates.create id [[];[]] : RankedCandidates<int>
+        Assert.Empty(RankedCandidates.toList empty)
+
+    [<Fact>]
     let ``blocked pool scheduling advice yields without pruning and survives checkpoint replay`` () =
         let state = seed [goal "layout" [] false;goal "support" ["layout"] false]
         let mutable alternateChecked = false

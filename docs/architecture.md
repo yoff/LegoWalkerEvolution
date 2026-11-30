@@ -108,7 +108,9 @@ an idle pipeline rather than blocking the coordinator while workers have results
 The SQLite archive records proposals, births, exact checks, cheap simulation
 attempts and full trials separately. A short unsafe prefix can reject a candidate
 without using a full-trial slot. Once a full trial is reserved, interruption is
-still spent work; recovery cannot turn it into free allowance.
+still allocated work; recovery cannot turn it into free allowance. Resume retries
+an interrupted simulation without a saved result in the same reservation, under
+the same protocol, while retaining previous partial output and restart provenance.
 
 Before any ordinary trial reservation, a guard requires a current, immutable
 construction receipt and matching genotype. Parallel screening and simulation use
@@ -128,3 +130,81 @@ not an archive of historic fitness or this project's development conversation.
 The planar production path, experimental spatial composition and legacy four-bar
 producer remain explicitly distinguished. Compatibility code does not imply
 equivalent guarantees across those paths.
+
+## 6. Compositional correctness and structural-hardening roadmap
+
+The target argument for an ordinary qualified observation is:
+
+1. Motion screening owns a consistent program, compiled graph and sampled frames.
+2. Realization owns the correspondence between that motion, catalog parts and
+   the physical/genotype identities.
+3. Construction supplies a local witness without discharging independent oracle
+   obligations. Search preferences are not physical evidence.
+4. Admission independently reconstructs the exported assembly and checks the
+   required gates for the bound inputs and protocol.
+5. The coordinator reserves authorized budget for that admitted candidate.
+6. Evaluation records a protocol-bound observation; qualification is a separate
+   decision, not a consequence of successfully constructing or rendering a model.
+7. Presentation projects these facts without manufacturing evidence or changing
+   experiment authorization.
+
+Each boundary should expose a small contract, explicit failure outcomes and
+opaque validated values. Deserialized DTOs remain untrusted until their owning
+validator creates a domain value. Runtime identity equality, numerical checks,
+database transactions and independent simulator gates remain necessary; types
+do not establish those facts by themselves.
+
+### First milestone: protected motion/realization and motor-layout ranking
+
+`ScreenedMotion`, `RealizedMotion` and `RealizedWalker` have private record
+representations and public read-only properties. Only their owning implementation
+file can construct or copy-update them. Editing a raw program or genome requires
+screening or compilation again; callers cannot replace the graph, frames,
+assembly or identity inside an already validated value. Public JSON property
+names remain unchanged. These values attest only to their constructor's checks,
+not independent admission or real-world buildability.
+
+`RankedCandidates.create` merges all supplied candidate sources, removes exact
+duplicates and ranks the combined collection. Its private representation prevents
+ordinary list appends after finalization. Motor-layout enumeration returns this
+domain to proof-production generation, which assigns costs in its ranked order.
+The list-returning `motorLayoutOptions` helper remains for inspection and existing
+callers, but the live production path does not consume that erased representation.
+Ranking is a soft policy, not pruning or evidence that the physical search space
+has been exhaustively enumerated.
+
+This milestone deliberately does not convert every search domain or every
+validated Python value. The remaining work is tracked by architectural boundary:
+
+1. **Ranked and bounded domains (started):** extend finalized domains beyond motor
+   layouts; represent truncation and reserved diversity explicitly, and enforce
+   ranking after domain merges and bounded selection.
+2. **Opaque validated values (started):** motion and realization are protected;
+   extend ownership to construction witnesses, admitted candidates and completed
+   observations without hiding editable input data.
+3. **Evidence distinctions (pending):** replace interchangeable flags/records with
+   scheduling advice, scoped finite-domain conflicts, exact witness rejections
+   and verified external obligations. Only suitable evidence may prune or certify.
+4. **Identities, scopes and units (pending):** distinguish body/part/choice/protocol
+   IDs, units and coordinate spaces; validate runtime provenance bindings at the
+   owning boundary and remove duplicated policy-version authorities.
+5. **Trial state and ownership (pending):** represent cheap attempts, reservations,
+   interruptions and completed observations as explicit states; centralize legal
+   transitions and retain transactional, idempotent accounting.
+6. **Lifecycle, activities and artifacts (started):** rendering is orthogonal to
+   lifecycle; extend this separation to worker activity and proof-bound current
+   versus retained geometry through one read-model projection.
+7. **Dependency direction (pending):** separate contracts and archive ownership
+   from orchestration and presentation, removing the need for physics/accounting
+   code to import gallery or dashboard responsibilities.
+8. **Evaluation compatibility (pending):** isolate a small physics/scoring kernel
+   with explicit dependency identities, reducing special-case source-equivalence
+   reasoning while preserving immutable historical protocols and observations.
+
+Each milestone must include focused regression or compile-rejection checks for
+its boundary and a concise update to this argument. Publishing a milestone does
+not activate it in a running campaign.
+
+The argument remains conditional on the physical model: sampled clearance is not
+continuous clearance, connected friction-pin paths are not rigidity or strength
+proofs, and simulated qualification is not certification of a physical LEGO build.

@@ -18,21 +18,35 @@ type RealizationGenome = {
     Connections: ConnectionRealization list
 }
 type GateDecision = { Gate: string; Outcome: string; Code: string; Diagnostics: string list }
-type ScreenedMotion = {
-    Program: MotionProgram
-    Graph: CompiledMotion
-    Frames: MotionFrame list
-    MechanismId: string
-    Decisions: GateDecision list
+type ScreenedMotion = private {
+    [<JsonIgnore>] ScreenedProgram: MotionProgram
+    [<JsonIgnore>] CompiledGraph: CompiledMotion
+    [<JsonIgnore>] SampledFrames: MotionFrame list
+    [<JsonIgnore>] MotionIdentity: string
+    [<JsonIgnore>] GateDecisions: GateDecision list
 }
-type RealizedMotion = {
-    Assembly: Assembly
-    Genome: RealizationGenome
-    GenotypeId: string
-    AssemblyId: string
-    Groups: (string * string list * string list) list
-    LogicalFeet: Map<string, string>
+with
+    member this.Program = this.ScreenedProgram
+    member this.Graph = this.CompiledGraph
+    member this.Frames = this.SampledFrames
+    member this.MechanismId = this.MotionIdentity
+    member this.Decisions = this.GateDecisions
+
+type RealizedMotion = private {
+    [<JsonIgnore>] PhysicalAssembly: Assembly
+    [<JsonIgnore>] RealizationGenome: RealizationGenome
+    [<JsonIgnore>] GenotypeIdentity: string
+    [<JsonIgnore>] AssemblyIdentity: string
+    [<JsonIgnore>] PivotGroups: (string * string list * string list) list
+    [<JsonIgnore>] FeetByRegion: Map<string, string>
 }
+with
+    member this.Assembly = this.PhysicalAssembly
+    member this.Genome = this.RealizationGenome
+    member this.GenotypeId = this.GenotypeIdentity
+    member this.AssemblyId = this.AssemblyIdentity
+    member this.Groups = this.PivotGroups
+    member this.LogicalFeet = this.FeetByRegion
 
 module Realization =
     let version = "technic-motion-v2"
@@ -77,8 +91,8 @@ module Realization =
                             let lift = (positions |> List.maxBy _.Y).Y - (positions |> List.minBy _.Y).Y
                             yield $"{foot.Id}: stride={stride:G6} LDU; lift={lift:G6} LDU (heuristic, not walking fitness)."
                 ]
-                Ok { Program = program; Graph = graph; Frames = frames; MechanismId = mechanismId program
-                     Decisions = [
+                Ok { ScreenedProgram = program; CompiledGraph = graph; SampledFrames = frames; MotionIdentity = mechanismId program
+                     GateDecisions = [
                          decision "structure" "pass" "valid-constraint-graph" []
                          decision "mobility" (if closed then "pass" else "warning") "sampled-input-revolution"
                              [$"{steps+1} frames; all hinge constraints close; endpoint repeats={closed}; sampling is not a continuous proof."
@@ -90,7 +104,7 @@ module Realization =
     let private site s (port: MotionPort) = (body s port.Body).Sites |> List.find (fun p -> p.Id = port.Site) |> _.Position
     let private position (s: ScreenedMotion) (port: MotionPort) =
         Motion.position s.Graph s.Frames.Head port |> Result.defaultWith reject
-    let private requiredPorts s id =
+    let private requiredPorts (s: ScreenedMotion) id =
         [for h in s.Program.Hinges do yield h.A; yield h.B]
         |> List.filter (fun p -> p.Body = id) |> List.distinct
     let private grounded (s: ScreenedMotion) =
@@ -448,10 +462,10 @@ module Realization =
                 Export.ldraw assembly |> _.Split('\n') |> Array.filter (fun line -> line.StartsWith "1 ")
                 |> Array.map _.Trim() |> Array.sort |> String.concat "\n"
             let genome = { g with Bodies = List.sortBy _.Body g.Bodies; Connections = List.sortBy _.Group g.Connections }
-            Ok { Assembly = assembly; Genome = genome; GenotypeId = Export.sha256 (json genome)
-                 AssemblyId = Export.sha256 physicalLines
-                 Groups = hsGroups |> List.map (fun hs -> hs.Head.Id, hs |> List.map _.Id, groupPorts hs |> List.map _.Body)
-                 LogicalFeet = Map.ofSeq logicalFeet }
+            Ok { PhysicalAssembly = assembly; RealizationGenome = genome; GenotypeIdentity = Export.sha256 (json genome)
+                 AssemblyIdentity = Export.sha256 physicalLines
+                 PivotGroups = hsGroups |> List.map (fun hs -> hs.Head.Id, hs |> List.map _.Id, groupPorts hs |> List.map _.Body)
+                 FeetByRegion = Map.ofSeq logicalFeet }
         with :? ArgumentException as error ->
             Error (decision "lego-realizability" "reject" "invalid-realization" [error.Message])
 

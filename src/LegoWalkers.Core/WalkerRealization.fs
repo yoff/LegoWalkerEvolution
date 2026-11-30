@@ -6,14 +6,21 @@ open System.Text.Json
 open System.Text.Json.Nodes
 open System.Text.Json.Serialization
 
-type RealizedWalker = {
-    Assembly: Assembly
-    Genome: WalkerGenome
-    GenotypeId: string
-    AssemblyId: string
-    Groups: (string * string list * string list) list
-    LogicalFeet: Map<string, string>
+type RealizedWalker = private {
+    [<JsonIgnore>] PhysicalAssembly: Assembly
+    [<JsonIgnore>] RealizationGenome: WalkerGenome
+    [<JsonIgnore>] GenotypeIdentity: string
+    [<JsonIgnore>] AssemblyIdentity: string
+    [<JsonIgnore>] PivotGroups: (string * string list * string list) list
+    [<JsonIgnore>] FeetByRegion: Map<string, string>
 }
+with
+    member this.Assembly = this.PhysicalAssembly
+    member this.Genome = this.RealizationGenome
+    member this.GenotypeId = this.GenotypeIdentity
+    member this.AssemblyId = this.AssemblyIdentity
+    member this.Groups = this.PivotGroups
+    member this.LogicalFeet = this.FeetByRegion
 
 module WalkerRealization =
     let version = "technic-motion-v3"
@@ -227,9 +234,9 @@ module WalkerRealization =
             | errors when not errors.IsEmpty -> reject (String.concat "; " errors)
             | _ -> ()
             let identityVersion = version+soleContactVersion
-            Ok { Assembly = assembly; Genome = g; AssemblyId = Export.assemblyId assembly
-                 GenotypeId = Export.sha256 (identityVersion+json g); Groups = List.ofSeq groups
-                 LogicalFeet = Map.ofSeq logicalFeet }
+            Ok { PhysicalAssembly = assembly; RealizationGenome = g; AssemblyIdentity = Export.assemblyId assembly
+                 GenotypeIdentity = Export.sha256 (identityVersion+json g); PivotGroups = List.ofSeq groups
+                 FeetByRegion = Map.ofSeq logicalFeet }
         with :? ArgumentException as error ->
             Error { Gate = "lego-realizability"; Outcome = "reject"; Code = "invalid-walker-realization"; Diagnostics = [error.Message] }
 

@@ -34,7 +34,7 @@ module WalkerEvolution =
     let private rotate angle vector = Rotation.apply (Rotation.aroundZ angle) vector
     let private compose a b = { X = Rotation.apply a b.X; Y = Rotation.apply a b.Y; Z = Rotation.apply a b.Z }
     let private local pose world = rotate -pose.Angle (Vec3.subtract world pose.Origin)
-    let private worldPort s port = Motion.position s.Graph s.Frames.Head port |> Result.defaultWith invalidOp
+    let private worldPort (s: ScreenedMotion) port = Motion.position s.Graph s.Frames.Head port |> Result.defaultWith invalidOp
     let private sockets (part: WalkerPlacement) =
         (Catalog.get part.Part).Ports |> List.map (fun port ->
             Vec3.add part.Position (Rotation.apply part.Rotation port.Position), port)

@@ -2,6 +2,16 @@ namespace LegoWalkers
 
 open System
 
+type RankedCandidates<'candidate> = private RankedCandidates of 'candidate list
+
+module RankedCandidates =
+    let create rank sources =
+        sources |> List.concat |> List.distinct |> List.sortBy rank |> RankedCandidates
+
+    let toList (RankedCandidates candidates) = candidates
+
+    let mapi mapping (RankedCandidates candidates) = List.mapi mapping candidates
+
 type ConstructionGoal = {
     Id: string
     Kind: string

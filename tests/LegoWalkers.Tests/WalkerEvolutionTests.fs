@@ -490,7 +490,7 @@ let ``foot at an outer hinge can extend without moving the hinge`` () =
 [<Fact>]
 let ``foot replacement alignment is independent of hinge enumeration order`` () =
     let s,r = parent 2
-    let reordered = { s with Program = { s.Program with Hinges = List.rev s.Program.Hinges } }
+    let reordered = Realization.screen {s.Program with Hinges=List.rev s.Program.Hinges} 72 |> unwrap
     let contacts source =
         WalkerStructural.footEdits source r.Genome
         |> List.collect _.Changes |> List.filter (fun (path,_,_) -> path.EndsWith "/contact") |> List.sort

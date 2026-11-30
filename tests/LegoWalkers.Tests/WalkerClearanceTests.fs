@@ -33,15 +33,22 @@ let ``segment box distance checks segment interiors and outside corners`` () =
     Assert.Equal(5.0,distance,10)
 
 let private synthetic depth =
-    let s,r = parent ()
-    let bodies = s.Program.Bodies |> List.filter (fun b -> not b.Grounded) |> List.take 2
-    let first,second = bodies[0].Id,bodies[1].Id
+    let first,second = "first","second"
+    let program =
+        {Bodies=[Motion.ground "frame" [Motion.site "bearing" 0 0]
+                 Motion.rigid first 0 0 0 [Motion.site "test" 0 0;Motion.site "tip" 40 0]
+                 Motion.rigid second 0 0 0 [Motion.site "test" 0 0]]
+         Hinges=[Motion.couple "bearing" (Motion.port "frame" "bearing") (Motion.port first "test")
+                 Motion.couple "test-hinge" (Motion.port first "test") (Motion.port second "test")]
+         Motor={Body=first;Phase=0.0};Transmissions=[Motion.transmit first second 1 0]
+         Feet=[Motion.foot "foot" first "tip" 4]}
+    let screened = Realization.screen program 72 |> unwrap
+    let _,source = WalkerSeeds.fourBar 2
     let beam id x z =
         { Id = id; Part = "32316.dat"; Color = 4; Position = point x 0 z
           Rotation = Rotation.beamWithNormal (point 0 0 1) (point 1 0 0) }
-    let frame = { s.Frames.Head with Poses = s.Frames.Head.Poses |> Map.map (fun _ _ -> { Origin = point 0 0 0; Angle = 0.0 }) }
-    let screened = { s with Frames = [frame;{ frame with InputAngle = 2.0*Math.PI }] }
-    let genome = { r.Genome with
+    let genome = { source with
+                       MechanismId=screened.MechanismId
                        Bodies = [{ Body = first; Parts = [beam "a" 0 0] };{ Body = second; Parts = [beam "b" 0 depth] }]
                        Connections = []; Mounts = [] }
     screened,genome
@@ -61,13 +68,6 @@ let ``coincident motion-plane links only interfere when physical depth overlaps`
 [<Fact>]
 let ``connected links are still checked beyond the intended joint region`` () =
     let s,g = synthetic 0.0
-    let first,second = g.Bodies[0].Body,g.Bodies[1].Body
-    let program = { s.Program with
-                       Hinges = { Id = "test-hinge"; A = Motion.port first "test"; B = Motion.port second "test" }::s.Program.Hinges
-                       Bodies = s.Program.Bodies |> List.map (fun body ->
-                           { body with Sites = Motion.site "test" 0 0::body.Sites }) }
-    let graph = Motion.compile program |> Result.defaultWith (String.concat "; " >> failwith)
-    let s = { s with Program = program; Graph = graph }
     let pin = { Id = "pivot-test"; Part = "32002.dat"; Color = 8; Position = point 0 0 0
                 Rotation = { X = point 0 0 1; Y = point 0 1 0; Z = point -1 0 0 } }
     let g = { g with Connections = [{ Group = "test"; Hinges = ["test-hinge"]; Placement = pin }] }

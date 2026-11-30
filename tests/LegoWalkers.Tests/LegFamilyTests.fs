@@ -51,7 +51,7 @@ let ``legacy conversion binds exact copies and preserves asymmetry and explicit 
     let feet =
         program.Feet |> List.mapi (fun n foot ->
             if n=0 then {foot with Radius=foot.Radius+1.0} else foot)
-    let asymmetric = {screened with Program={program with Feet=feet}}
+    let asymmetric = Realization.screen {program with Feet=feet} 72 |> unwrap
     let partial = WalkerLegFamilies.migrate asymmetric genome
     Assert.Equal(3,partial.Families.Head.Instances.Length)
     Assert.Equal(program.Feet.Head.Id,(Assert.Single partial.Unmatched).Foot)

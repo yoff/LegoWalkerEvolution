@@ -326,7 +326,8 @@ def qualified_walkers(db, directory, *, prefix="", version=None):
             "updated": row["completed"],
             "qualification": {"qualified": True, "rejectionReasons": []},
             "speedMmPerSecond": 1000 * result["metrics"]["speedMetersPerSecond"],
-            "forwardMeters": result["metrics"]["forwardMeters"],
+            "forwardMeters": result["metrics"].get("directedForwardMeters", result["metrics"]["forwardMeters"]),
+            "forwardConvention": result.get("forwardConvention"),
             "video": relative(video, directory / "index.html") if video.is_file() else None,
             "animation": {"status": row["animation_status"], "error": row["animation_error"]}
                          if row["animation_status"] is not None else None,

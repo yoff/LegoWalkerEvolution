@@ -639,7 +639,8 @@
         for (const item of qualified.items) {
             const card = pipelineCard(item, item.prefix, true);
             const measurement = document.createElement("p");
-            measurement.textContent = `${item.version ? `${item.version} · ` : ""}${item.speedMmPerSecond.toFixed(2)} mm/s · ${item.forwardMeters.toFixed(3)} m forward · measured ${item.updated}`;
+            const pointing = item.forwardConvention ? ` · point at yaw ${item.forwardConvention.pointRobotYawDegrees}°` : "";
+            measurement.textContent = `${item.version ? `${item.version} · ` : ""}${item.speedMmPerSecond.toFixed(2)} mm/s · ${item.forwardMeters.toFixed(3)} m forward${pointing} · measured ${item.updated}`;
             card.append(measurement);
             if (item.video) {
                 const line = document.createElement("p");

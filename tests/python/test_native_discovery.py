@@ -89,23 +89,8 @@ def backward_result():
     return measured
 
 
-@pytest.mark.parametrize("problem", ["collision", "incomplete", "mixed", "nonfinite"])
-def test_motor_reversal_feedback_requires_clean_consistent_backward_cycles(problem):
-    measured = backward_result()
-    assert discovery.backwards_only(measured)
-    if problem == "collision":
-        measured["metrics"]["rankingRejectionReasons"].append("self-interference")
-    elif problem == "incomplete":
-        measured["gait"]["completeCycles"] = 1
-    elif problem == "mixed":
-        measured["gait"]["cycleIntervals"][0]["forwardMeters"] = .1
-    else:
-        measured["metrics"]["forwardMeters"] = float("nan")
-    assert not discovery.backwards_only(measured)
-
-
 @pytest.mark.parametrize("screening_workers", [1, 2])
-def test_backward_gait_generates_one_normal_control_only_repair_then_is_measured(tmp_path, monkeypatch, screening_workers):
+def test_backward_gait_uses_normal_proposals_instead_of_automatic_motor_repair(tmp_path, monkeypatch, screening_workers):
     source, _, archive, _ = setup_discovery(tmp_path, monkeypatch, budget=2, screening_workers=screening_workers)
     if screening_workers == 2:
         from legowalkers_sim import prescreen
@@ -115,44 +100,24 @@ def test_backward_gait_generates_one_normal_control_only_repair_then_is_measured
                             lambda *args: actual_pool(*args, evaluator=screened_fixture))
     calls = []
 
-    class Direction(Proposals):
-        def manual_edits(self, parent):
-            return {"edits": [{"id": "reverse", "operation": "motor-direction"}]}
-
-        def apply_edit(self, parent, output, edit, limit=2):
-            assert edit == "reverse" and limit == 1
-            summary = Proposals(actions=["duplicate"]).propose_native(parent, output, 0, 0, limit)
-            destination = output / summary["generated"][0]["directory"]
-            data = json.loads((destination / "manifest.json").read_text())
-            before = data["genome"]["speed"]
-            data["genome"]["speed"] = -before
-            data["expected"]["drives"][0]["speed"] = -before
-            data["motion"]["genotypeId"] = identity(data["genome"])
-            (destination / "manifest.json").write_text(json.dumps(data))
-            (destination / "realization.json").write_text(json.dumps(data["genome"]))
-            summary["generated"][0].update(genotypeId=data["motion"]["genotypeId"],
-                                           assemblyId=data["motion"]["assemblyId"])
-            summary.update(operation="motor-direction",
-                           changed=[{"path": "genome/speed", "before": [before], "after": [-before]}])
-            (output / "candidates.json").write_text(json.dumps(summary))
-            return summary
-
     def evaluate(checked, output, options):
         calls.append(checked.manifest["genome"]["speed"])
         return backward_result() if len(calls) == 1 else result(qualified=True)
 
     monkeypatch.setattr(native_episode, "evaluate", evaluate)
-    discovery.search_discovery(archive, Direction(), source, None, EvaluationOptions())
-    assert len(calls) == 2 and calls[1] == -calls[0]
+    generator = Proposals()
+    discovery.search_discovery(archive, generator, source, None, EvaluationOptions())
+    assert len(calls) == 2 and calls[1] > 0 and calls[0] > 0
+    assert len(generator.calls) == 1
     assert archive.counts() == {"complete": 2}
-    assert archive.db.execute("SELECT count(*) FROM native_assemblies").fetchone()[0] == 1
+    assert archive.db.execute("SELECT count(*) FROM native_assemblies").fetchone()[0] == 2
     assert archive.db.execute("SELECT count(*) FROM native_actuations").fetchone()[0] == 2
     assert archive.db.execute("SELECT count(*) FROM births WHERE status='duplicate'").fetchone()[0] == 0
     proposal, = archive.db.execute("SELECT summary FROM native_proposals").fetchall()
     summary = json.loads(proposal["summary"])
-    assert summary["polarityRepairOf"] == 1
-    assert summary["operation"] == "motor-direction"
-    assert discovery._polarity_pending(archive) is None
+    assert "polarityRepairOf" not in summary
+    assert summary["operation"] == "input-phase"
+    assert "motor-direction" in discovery.POLICY["mutations"]
     archive.db.close()
 
 

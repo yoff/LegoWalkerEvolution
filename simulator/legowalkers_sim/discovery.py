@@ -1,7 +1,6 @@
 """Bounded native motion mutation, physical alternatives, screening and selection."""
 
 import json
-import math
 from pathlib import Path
 import sys
 
@@ -18,12 +17,11 @@ from .leg_family_migration import POLICY as LEG_FAMILY_MIGRATION
 from .motion_carry import POLICY as MOTION_CARRY_POLICY, construction_task, current_pending, ensure_pending, source_candidate
 
 POLICY = {
-    "version": "native-discovery-v43", "mutationVersion": "native-motion-mutations-v23",
+    "version": "native-discovery-v44", "mutationVersion": "native-motion-mutations-v23",
     "motionCarryForward": MOTION_CARRY_POLICY,
     "physicalDeduplication": "assembly-and-controller-v1; polarity and torque limit distinguish trials",
-    "polarityFeedback": {"version": "safe-backward-gait-repair-v1", "maximumAttemptsPerBirth": 1,
-                         "qualification": "Fresh trial required; never inherit fitness.",
-                         "mutation": "Control-only motor-direction, after consistent negative complete cycles and all other gates pass."},
+    "forwardConvention": "Fixed +/-X from total displacement; qualify every complete cycle in that frame. "
+                         "Motor-direction remains an ordinary mutation, never an automatic backward-gait repair.",
     "massLayoutGate": {"version": "mass-layout-v3", "mass": "derived-from-parts-and-payload-profile",
                        "supportEnvelope": "diagnostic-only-no-static-balance-rejection"},
     "stanceSupportFeedback": {
@@ -161,37 +159,6 @@ def _repair_pending(archive, founder=None):
     return None
 
 
-def backwards_only(result):
-    metrics, gait = result.get("metrics", {}), result.get("gait", {})
-    reasons = set(metrics.get("rankingRejectionReasons", []))
-    intervals = gait.get("cycleIntervals", [])
-    distance = metrics.get("forwardMeters")
-    return (
-        "nonpositive-forward-motion" in reasons
-        and reasons <= {"nonpositive-forward-motion", "nonrepeatable-forward-motion"}
-        and isinstance(distance, (int, float)) and math.isfinite(distance) and distance < 0
-        and gait.get("completeCycles", 0) >= 2 and len(intervals) >= 2
-        and all(isinstance(c.get("forwardMeters"), (int, float))
-                and math.isfinite(c["forwardMeters"]) and c["forwardMeters"] < 0 for c in intervals)
-    )
-
-
-def _polarity_pending(archive, founder=None):
-    attempted = {json.loads(row["summary"])["polarityRepairOf"]
-                 for row in archive.db.execute("SELECT summary FROM native_proposals WHERE summary IS NOT NULL")
-                 if "polarityRepairOf" in json.loads(row["summary"])}
-    groups = family_map(archive)
-    for row in archive.outcomes():
-        if row["birth"] in attempted or (founder is not None and family(archive, row["birth"], groups) != founder):
-            continue
-        birth = archive.db.execute("SELECT parent,operation FROM births WHERE id=?", (row["birth"],)).fetchone()
-        if birth["parent"] in attempted and birth["operation"] == "motor-direction":
-            continue
-        if backwards_only(json.loads(row["result"])):
-            return {"birth": row["birth"], "design": row["design"], "trial": row["id"]}
-    return None
-
-
 def _neighborhood(archive, *, wait_for_results=False, planned=()):
     groups = family_map(archive)
     roots = sorted(set(groups.values()))
@@ -209,7 +176,7 @@ def _neighborhood(archive, *, wait_for_results=False, planned=()):
         counts[family(archive, birth, groups)] += 1
     observed = {family(archive, row["birth"], groups) for row in archive.outcomes()}
     runnable = {root for root in roots if _pending(archive, root, exclude=planned) is not None
-                or _repair_pending(archive, root) is not None or _polarity_pending(archive, root) is not None}
+                or _repair_pending(archive, root) is not None}
     baselines = [root for root in roots if root not in observed and root in runnable]
     available = baselines or [root for root in roots if root in runnable or root in observed]
     if not available:
@@ -264,23 +231,18 @@ def _propose(archive, generator, used, founder=None):
     if count >= POLICY["maxProposalsPerTrial"]:
         raise DiscoveryLimit("Native discovery paused: motion proposal limit reached for the next trial; diagnostics are archived.")
     repair = _repair_pending(archive, founder)
-    polarity = _polarity_pending(archive, founder) if repair is None else None
     parents = [row for row in members(archive) if founder is None or row["family"] == founder]
     run_seed = archive.db.execute("SELECT seed FROM run").fetchone()[0]
     proposal_index = archive.db.execute("SELECT count(*) FROM native_proposals").fetchone()[0]
     from .user_pool import choose as choose_user
-    user_parent = choose_user(archive, run_seed, proposal_index) if not (repair or polarity) else None
+    user_parent = choose_user(archive, run_seed, proposal_index) if not repair else None
     parent, selection = ((repair, {"mode": "diagnostic-construction-repair", "selectedBirth": repair["birth"]})
-                         if repair else (polarity, {"mode": "diagnostic-motor-polarity", "selectedBirth": polarity["birth"]})
-                         if polarity else user_parent if user_parent is not None else choose(parents, run_seed, proposal_index))
+                         if repair else user_parent if user_parent is not None else choose(parents, run_seed, proposal_index))
     attempt = archive.db.execute("SELECT count(*) FROM native_proposals WHERE parent=?", (parent["birth"],)).fetchone()[0] % 64
     seed = (archive.db.execute("SELECT seed FROM run").fetchone()[0]+parent["birth"]*104729) % 2147483647
     initial = {"parentSelection": selection}
     if repair:
         initial.update(repairOf=repair["birth"], repairReport=repair["report"], repairHints=repair["repairHints"])
-    if polarity:
-        seed, attempt = 0, 0
-        initial.update(polarityRepairOf=polarity["birth"], polarityResultTrial=polarity["trial"])
     with archive.db:
         proposal = archive.db.execute("""
             INSERT INTO native_proposals(parent,seed,attempt,after_trial,status,summary,created)
@@ -300,19 +262,6 @@ def _propose(archive, generator, used, founder=None):
             feedback = archive.directory / "construction-feedback" / f"{proposal:06d}.json"
             write_json(feedback, repair["repairHints"])
             summary = generator.repair_native(source, batch, feedback, POLICY["construction"]["maxRealizationsPerRepair"])
-        elif polarity:
-            edits = generator.manual_edits(source)["edits"]
-            directions = [edit for edit in edits if edit["operation"] == "motor-direction"]
-            if len(directions) != 1:
-                raise AdapterError("Backward-walking feedback requires exactly one native motor-direction edit.")
-            summary = generator.apply_edit(source, batch, directions[0]["id"], limit=1)
-            if summary["operation"] != "motor-direction" or len(summary["generated"]) != 1:
-                raise AdapterError("Motor-direction feedback did not produce exactly one control-only candidate.")
-            original = json.loads((source / "manifest.json").read_text())
-            child = json.loads((batch / summary["generated"][0]["directory"] / "manifest.json").read_text())
-            if (child["genome"] != {**original["genome"], "speed": -original["genome"]["speed"]}
-                    or child["ldrawSha256"] != original["ldrawSha256"]):
-                raise AdapterError("Motor-direction feedback changed physical geometry or non-control genome fields.")
         else:
             summary = generator.propose_native(source, batch, seed, attempt, POLICY["maxRealizationsPerProposal"])
         if (summary["parentGenotypeId"] != parent["design"]

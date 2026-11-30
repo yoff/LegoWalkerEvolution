@@ -18,6 +18,7 @@ from .payload import apply_payloads, install_inertia, load_profile
 from .ground import GroundContacts, GroundPenetrationStats
 from .joint_tree import prioritize_shared_pivots
 from .simulation_gate import SimulationPrefixGate, validate_short_gate
+from .cycles import ForwardConvention
 from . import motor
 
 
@@ -405,6 +406,8 @@ def evaluate(checked: CheckedModel, output: Path, options: EvaluationOptions, *,
     displacement = data.xpos[chassis] - start
     mass = float(model.body_mass.sum())
     distance = float(displacement[0])
+    convention = ForwardConvention.from_displacement(distance)
+    directed_distance = convention.project(distance)
     fallen = max_tilt > math.pi / 3
     closure_ok = max_closure <= 0.002
     motor_turns = ((data.qpos[motor_qpos] - initial_motor_angles) / (2 * math.pi)).tolist()
@@ -415,12 +418,12 @@ def evaluate(checked: CheckedModel, output: Path, options: EvaluationOptions, *,
                     else logical_foot_count(checked.manifest))
     ranking_reasons = ranking_rejections(
         options, full_cycle=full_cycle, interference=interference,
-        fallen=fallen, closure_ok=closure_ok, distance=distance, logical_feet=logical_feet,
+        fallen=fallen, closure_ok=closure_ok, distance=directed_distance, logical_feet=logical_feet,
         forbidden_ground=bool(ground_contacts.forbidden),
         rigid_towing=checked.manifest["genome"].get("towWagon", False)
         and checked.manifest["grammarVersion"] != "technic-fourbar-v5",
     )
-    gait = {**gait_plan, **gait_progress.report()} if gait_plan else None
+    gait = {**gait_plan, **gait_progress.report(convention)} if gait_plan else None
     if gait is not None:
         if gait["completeCycles"] < gait["requiredCycles"]:
             ranking_reasons.append("incomplete-gait-cycles")
@@ -432,6 +435,7 @@ def evaluate(checked: CheckedModel, output: Path, options: EvaluationOptions, *,
         "options": asdict(options),
         "control": {"effectiveSpeedRadPerSecond": effective_speed,
                     "speedMeaning": "requested-unloaded-speed" if options.motor_model == motor.MODEL else "servo-target"},
+        "forwardConvention": convention.report(),
         "groundContact": ground_contacts.report(),
         "stanceSupport": stance_diagnosis(),
         "closureDiagnosis": closure_diagnosis(),
@@ -447,10 +451,12 @@ def evaluate(checked: CheckedModel, output: Path, options: EvaluationOptions, *,
             "logicalFootCount": logical_feet,
             "measurementSeconds": options.duration - options.settle,
             "forwardMeters": distance,
-            "speedMetersPerSecond": distance / (options.duration - options.settle),
+            "directedForwardMeters": directed_distance,
+            "directedLateralMeters": convention.project(float(displacement[1])),
+            "speedMetersPerSecond": directed_distance / (options.duration - options.settle),
             "lateralMeters": float(displacement[1]), "verticalMeters": float(displacement[2]),
             "absoluteMechanicalWorkJoules": work,
-            "costOfTransport": work / (mass * 9.81 * distance) if distance > 1e-6 else None,
+            "costOfTransport": work / (mass * 9.81 * directed_distance) if directed_distance > 1e-6 else None,
             "simulatedMassKg": mass,
             "maxTiltDegrees": math.degrees(max_tilt),
             "minimumChassisHeightMeters": min_height,

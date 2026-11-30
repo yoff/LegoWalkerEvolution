@@ -746,6 +746,7 @@ def protocol_definition(generator, library, options, profile):
                           "minimumLogicalFeet": MIN_WALKER_FEET, "maximumLogicalFeet": MAX_FEET,
                           "maxSelfPenetrationMeters": .0001, "minimumMotorTurns": 1,
                           "positiveForwardMotion": True, "selfCollision": True, "freeChassis": True,
+                          "forwardConvention": "fixed-world-x-forward-v1",
                           "allowedGroundContacts": "designated-foot-regions-only",
                           "groundContactDistanceThresholdMeters": 0.0, "maximumFootRegionRadiusMeters": .004},
         "selection": "Qualified: speed, then lower work. Prototypes: collision/closure/upright/allowed-ground/cycle gates, turns, speed.",

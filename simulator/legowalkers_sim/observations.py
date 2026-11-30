@@ -156,7 +156,7 @@ def evaluation_signature(protocol):
     optional_support = "simulator/legowalkers_sim/support_surfaces.py"
     if optional_support in sources:
         names.append(optional_support)
-    if protocol.get("evaluation", {}).get("cycle_aware"):
+    if protocol.get("evaluation", {}).get("cycle_aware") or "forwardConvention" in protocol["qualification"]:
         names.append("simulator/legowalkers_sim/cycles.py")
     if any(name not in sources for name in names):
         raise AdapterError("Cannot reuse results without all physics implementation fingerprints.")

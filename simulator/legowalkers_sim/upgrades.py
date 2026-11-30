@@ -227,7 +227,7 @@ def prepare(directory, *, target=None, sources=None, generator=None, additional_
         seeds = final
     write_json(target / "upgrade.json", {
         "schemaVersion": 1, "sourceArchive": str(directory), "created": now(),
-        "parents": parents, "policy": "gait-cycles-v1",
+        "parents": parents, "policy": "gait-cycles-v2",
         "mutationVersion": POLICY["mutationVersion"],
         "population": POLICY["population"],
         "note": "Designs carried forward; measurements require compatibility checks. Zero trials authorized."})

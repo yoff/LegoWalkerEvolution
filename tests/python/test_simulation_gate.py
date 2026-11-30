@@ -224,6 +224,43 @@ def test_cycle_aware_survivor_keeps_the_same_complete_window_and_gait_progress(r
     assert (tmp_path / "gated/trajectory.json").read_bytes() == (tmp_path / "baseline/trajectory.json").read_bytes()
 
 
+@pytest.mark.parametrize("direction", [1, -1])
+def test_evaluation_projects_one_forward_frame_without_changing_motor_control(rig, tmp_path, direction):
+    manifest = rig.checked.manifest
+    manifest["chassis"] = "chassis"
+    manifest["expected"]["gears"] = []
+    for foot in manifest["feet"]:
+        foot["body"] = "rotor"
+
+    def moving(model, data):
+        data.xpos[1, 0] = direction * .01 * data.time
+        data.xpos[1, 1] = .02 * data.time
+        data.qpos[7] = 2 * math.pi * data.time
+
+    rig.fault = moving
+    measured = evaluation.evaluate(
+        rig.checked, tmp_path,
+        options(duration=3, settle=0, speed=2*math.pi, cycle_aware=True, short_gate=0))
+    m = measured["metrics"]
+    assert m["forwardMeters"] == pytest.approx(direction * .03)
+    assert m["directedForwardMeters"] == pytest.approx(.03)
+    assert m["lateralMeters"] == pytest.approx(.06)
+    assert m["directedLateralMeters"] == pytest.approx(direction * .06)
+    assert m["speedMetersPerSecond"] == pytest.approx(.01)
+    assert m["costOfTransport"] == pytest.approx(
+        m["absoluteMechanicalWorkJoules"] / (m["simulatedMassKg"] * 9.81 * .03))
+    assert measured["forwardConvention"]["worldXAxisSign"] == direction
+    assert measured["gait"]["repeatableForwardMotion"]
+    assert "nonpositive-forward-motion" not in m["rankingRejectionReasons"]
+    assert "nonrepeatable-forward-motion" not in m["rankingRejectionReasons"]
+    assert "ideal-motor-preview" in m["rankingRejectionReasons"]
+    assert measured["control"]["effectiveSpeedRadPerSecond"] == pytest.approx(2*math.pi)
+    from legowalkers_sim.gallery import metrics
+    html = metrics(measured)
+    assert "Forward distance</dt><dd>+30.000 mm" in html
+    assert f'point the robot at yaw {0 if direction == 1 else 180} degrees' in html
+
+
 @pytest.mark.parametrize("kind", ["tilt", "closure"])
 def test_later_failures_keep_the_original_full_run_rules(rig, tmp_path, kind):
     rig.fault = fault(kind, lambda tick: tick == 15)

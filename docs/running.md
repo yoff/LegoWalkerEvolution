@@ -417,6 +417,22 @@ not hidden or confused with permission for chassis contact. Ground tuning and
 timestep are part of the scientific protocol. A single qualified run does not
 establish convergence.
 
+New evaluations select one fixed forward convention from the sign of total
+measured world-X displacement. Negative-X walkers can qualify without reversing
+their motors: the result records a 180-degree pointing adjustment. Every complete
+cycle must still advance in that same frame; per-cycle absolute distances and a
+heading that follows a circular trajectory are not used. This is a within-run
+progress check, not repeatability across independent runs or a straightness test.
+
+`forwardMeters`, `lateralMeters`, trajectories and cycle intervals retain their
+signed world-space values. `directedForwardMeters`, `directedLateralMeters`,
+ranking speed (the slowest complete cycle when cycle-aware), and cost of transport
+use the recorded `forwardConvention`. A 180-degree frame rotation reverses both
+horizontal axes. Automatic backward-gait motor-flip repair is removed;
+`motor-direction` remains an ordinary mutation requiring its own fresh trial.
+Historical results keep their original protocol and qualification. These
+semantics require a newly prepared runtime; publishing source does not activate it.
+
 ## Validation
 
 ```sh

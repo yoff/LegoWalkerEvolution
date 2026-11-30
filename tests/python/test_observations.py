@@ -67,6 +67,19 @@ def test_search_changes_preserve_evaluation_identity_but_physics_changes_do_not(
         evaluation_signature(protocol())
 
 
+def test_fixed_forward_convention_invalidates_legacy_reuse_and_binds_its_implementation_even_without_cycles():
+    legacy = physics_protocol()
+    name = "simulator/legowalkers_sim/cycles.py"
+    current = {**legacy,
+               "qualification": {**legacy["qualification"], "forwardConvention": "fixed-world-x-forward-v1"},
+               "sourceSha256": {**legacy["sourceSha256"], name: "original"}}
+    assert evaluation_signature(legacy) != evaluation_signature(current)
+    assert evaluation_signature(current) != evaluation_signature({
+        **current, "sourceSha256": {**current["sourceSha256"], name: "changed"}})
+    with pytest.raises(AdapterError, match="physics implementation fingerprints"):
+        evaluation_signature({**current, "sourceSha256": legacy["sourceSha256"]})
+
+
 def test_floor_contact_settings_and_timestep_have_distinct_evaluation_identities():
     from dataclasses import asdict, replace
     options = EvaluationOptions(timestep=.0005, floor_contact_time_constant=.002)

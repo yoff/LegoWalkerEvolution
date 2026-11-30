@@ -420,6 +420,17 @@ def test_recent_qualified_keeps_twelve_newest_unique_designs_with_total_count():
     assert pipeline.recent_qualified([]) == {"count": 0, "items": []}
 
 
+def test_qualified_gallery_projects_forward_distance_but_preserves_recorded_pointing_direction(archive):
+    birth, _ = candidate(archive)
+    measured = result(qualified=True)
+    measured["metrics"].update(forwardMeters=-.14, directedForwardMeters=.14)
+    measured["forwardConvention"] = {"worldXAxisSign": -1, "pointRobotYawDegrees": 180}
+    archive.finish(archive.reserve(birth), measured)
+    item, = snapshot(archive)["qualified"]["items"]
+    assert item["forwardMeters"] == .14
+    assert item["forwardConvention"] == measured["forwardConvention"]
+
+
 def test_dashboard_section_navigation_has_stable_targets_and_opens_collapsed_ancestors():
     import subprocess
     script = Path(pipeline.__file__).with_name("dashboard.js").read_text()

@@ -1,14 +1,35 @@
 """Bounded gait coverage derived from the reconstructed physical gear graph."""
 
 from dataclasses import replace
+from enum import Enum
 from fractions import Fraction
 import math
 
 from .bridge import AdapterError
 
-VERSION = "gait-cycles-v1"
+VERSION = "gait-cycles-v2"
+FORWARD_CONVENTION_VERSION = "fixed-world-x-forward-v1"
 REQUIRED_CYCLES = 2
 MAX_DURATION = 60.0
+
+
+class ForwardConvention(Enum):
+    POSITIVE_X = 1
+    NEGATIVE_X = -1
+
+    @classmethod
+    def from_displacement(cls, signed_world_x):
+        if not math.isfinite(signed_world_x):
+            raise AdapterError("Forward convention requires finite world-X displacement.")
+        return cls.NEGATIVE_X if signed_world_x < 0 else cls.POSITIVE_X
+
+    def project(self, signed_world_component):
+        return self.value * signed_world_component
+
+    def report(self):
+        return {"version": FORWARD_CONVENTION_VERSION, "worldXAxisSign": self.value,
+                "pointRobotYawDegrees": 180 if self is ForwardConvention.NEGATIVE_X else 0,
+                "selection": "sign-of-total-measured-world-x-displacement"}
 
 
 def cycle_plan(manifest, options):
@@ -133,10 +154,11 @@ class CycleProgress:
         self.maximum = max(self.maximum, progress)
         self.previous = current
 
-    def report(self):
+    def report(self, convention: ForwardConvention):
         return {"completeCycles": len(self.intervals), "cycleIntervals": self.intervals,
                 "cycleCoverage": self.maximum/self.turns,
                 "repeatableForwardMotion": len(self.intervals) >= REQUIRED_CYCLES
-                and all(interval["forwardMeters"] > 0 for interval in self.intervals),
+                and all(convention.project(interval["forwardMeters"]) > 0 for interval in self.intervals),
                 "minimumCycleSpeedMetersPerSecond": min(
-                    (interval["speedMetersPerSecond"] for interval in self.intervals), default=0.0)}
+                    (convention.project(interval["speedMetersPerSecond"]) for interval in self.intervals),
+                    default=0.0)}

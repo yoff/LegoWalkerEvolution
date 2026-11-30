@@ -390,13 +390,19 @@ def links(archive, row, page):
 def metrics(result):
     m = result["metrics"]
     body = f"""<dl><dt>Forward speed</dt><dd>{m['speedMetersPerSecond']*1000:+.3f} mm/s</dd>
-<dt>Forward distance</dt><dd>{m['forwardMeters']*1000:+.3f} mm</dd>
+<dt>Forward distance</dt><dd>{m.get('directedForwardMeters', m['forwardMeters'])*1000:+.3f} mm</dd>
 <dt>Motor revolutions</dt><dd>{esc(', '.join(f'{turn:.3f}' for turn in m['motorTurns']))}</dd>
 <dt>Simulated mass</dt><dd>{m['simulatedMassKg']*1000:.1f} g</dd>
 <dt>Maximum tilt</dt><dd>{m['maxTiltDegrees']:.2f} degrees</dd>
 <dt>Peak self-penetration</dt><dd>{result['collision']['maxSelfPenetrationMeters']*1000:.4f} mm</dd>
 <dt>Joint closure error</dt><dd>{m['maxClosureErrorMeters']*1000:.4f} mm</dd>
 <dt>Mechanical work</dt><dd>{m['absoluteMechanicalWorkJoules']:.3f} J</dd></dl>"""
+    if "forwardConvention" in result:
+        convention = result["forwardConvention"]
+        body += (f'<p>Forward convention: world {"−X" if convention["worldXAxisSign"] == -1 else "+X"}; '
+                 f'point the robot at yaw {convention["pointRobotYawDegrees"]} degrees to align forward with +X. '
+                 f'Signed world-X displacement: {m["forwardMeters"]*1000:+.3f} mm. '
+                 'One fixed frame for the whole run; no motor reversal or straightness guarantee.</p>')
     ground = result.get("groundContact")
     stance = result.get("stanceSupport")
     if stance is not None and stance.get("status") == "measured":

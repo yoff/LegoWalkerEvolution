@@ -151,7 +151,7 @@ def test_upgrade_preserves_source_authorization_and_records_cross_archive_parent
     provenance = json.loads((target / "upgrade.json").read_text())
     assert provenance["parents"][0]["sourceBirth"] == birth
     assert provenance["sourceArchive"] == str(directory)
-    assert provenance["policy"] == "gait-cycles-v1"
+    assert provenance["policy"] == "gait-cycles-v2"
     assert provenance["mutationVersion"] == "native-motion-mutations-v23"
     assert "Zero trials authorized" in provenance["note"]
     assert not (target / "archive.sqlite3").exists()

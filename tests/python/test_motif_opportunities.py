@@ -115,9 +115,11 @@ def test_simulation_mining_separates_support_coverage_and_other_parts_without_sp
         from legowalkers_sim.parallel import ensure_attempt_schema
         ensure_attempt_schema(archive.db)
         with archive.db:
-            archive.db.execute("INSERT INTO simulation_gate_rounds VALUES (1,8,3,'now','complete')")
-            archive.db.execute("""INSERT INTO simulation_attempts(id,birth,round,slot,status,started)
-                VALUES (1,?,1,1,'rejected','now')""", (birth,))
+            archive.db.execute("INSERT INTO simulation_gate_rounds VALUES (1,8,3,'now','running')")
+        attempt = archive.start_attempt(birth, 1)
+        archive.finish_attempt(attempt, "Synthetic contact rejection.", "rejected")
+        with archive.db:
+            archive.db.execute("UPDATE simulation_gate_rounds SET status='complete' WHERE id=1")
         directory = "simulation-attempts/0001"
     else:
         trial = archive.reserve(birth)

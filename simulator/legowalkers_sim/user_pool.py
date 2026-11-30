@@ -39,7 +39,7 @@ def pending_portable_founders(directory):
             WHERE c.active=1"""))
     if not imported:
         return []
-    from .campaign import database
+    from .archive_read import database
     from .upgrades import _origin
     with database(directory) as db:
         roots = db.execute("SELECT id FROM births WHERE parent IS NULL AND status!='duplicate'").fetchall()

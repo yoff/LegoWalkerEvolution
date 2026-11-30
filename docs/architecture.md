@@ -160,8 +160,10 @@ do not establish those facts by themselves.
 | `ConstructionConstraints` | Consume scope-matched learned conflicts in finite-domain solving. | Continuous geometry or external admission. |
 | `WalkerPackaging` | Only owning build/repair validators construct a read-only construction witness. | Independent reconstruction or walking fitness. |
 | `Archive` / `trial_accounting.py` | Bind reservations, ownership and legal transitions transactionally. | Atomicity with filesystem publication. |
+| `admission.py` | Issue archive-owned admission capabilities bound to independent checks and immutable construction inputs before new ordinary reservations. | Simulator truth, hostile-Python isolation or linear ownership. |
+| `archive_read.py` | Open existing archives read-only and decode their active protocol without importing orchestration. | Scientific protocol validity or writable archive lifecycle ownership. |
 | `qualification.py` | Derive one decision from measured evidence and frozen rejection policy. | Truth or provenance of supplied measurements. |
-| `scientific_identity.py` | Bind scientific conditions and verify the declared frozen source closure. | Transitive source identity of runtime packages. |
+| `scientific_identity.py` | Bind scientific conditions and verify frozen sources plus the declared installed package closure for v2. | Interpreter, external system libraries, arbitrary plugins or a reproducible package archive. |
 | `provenance.py` | Validate prepared ancestry and distinguish registered carry-forward from explicit portable founders. | Source-file integrity, physical admission or measured fitness. |
 | `pipeline.py` / dashboard | Project lifecycle, activities and geometry provenance without altering accounting. | Admission or qualification from a render. |
 
@@ -310,15 +312,41 @@ The dashboard consumes that classification instead of inferring current authorit
 from whichever picture happens to be available. Neither a checkpoint nor a render
 is admission evidence. The read model never updates experiment accounting.
 
-### Scientific compatibility: explicit dependency ownership
+### Completed milestone: declared scientific runtime dependency identity
 
-New scientific protocols declare a namespaced physics/scoring dependency closure,
-separate from scheduling and presentation. Reuse requires the exact declared
-sources and runtime package versions and verifies both frozen snapshots. Previously
-omitted physics dependencies cannot change without changing scientific identity.
-Legacy protocols retain their original signatures and narrowly scoped equivalence
-rules; crossing from a legacy contract to the new contract requires fresh evidence.
-Package dependencies remain version-bound rather than transitively source-hashed.
+New registration explicitly emits scientific contract v2. Its physics/scoring
+source closure is namespaced, and its installed runtime inventory follows the
+declared distribution dependencies, active environment markers and explicitly
+requested transitive extras to a fixed point. Metadata, installation provenance,
+sources, native binaries and package data are hashed; editable module trees are
+included rather than trusting their VCS revision. Unsupported dependency metadata
+fails explicitly instead of silently omitting a possible dependency.
+
+Reuse verifies both frozen source snapshots and freshly inventories the current
+installed dependency bytes before comparing identities. Missing, altered or
+incomplete runtime claims cannot establish compatibility. The local package
+artifacts needed by this conservative inventory are part of the frozen manifest,
+including non-Python assets. Frozen execution and archive relocation must verify
+the same registered evidence, not accidentally resolve the development tree.
+Whole-package hashing deliberately over-invalidates: unrelated orchestration or
+presentation edits can change v2 identity even though the explicit scientific
+source closure remains separate.
+
+Historical population ranking checks retained snapshots and historical protocol
+compatibility without claiming that their measurements apply to the installed
+runtime. A legitimate dependency update can retain those genotypes while refusing
+their old fitness as current evidence. Actual observation reuse still requires
+live installed-runtime verification; corrupt frozen snapshots remain errors.
+
+Scientific v1 and legacy signatures keep their original meaning and serialization;
+old measurements are never relabeled as v2. Crossing contract versions requires
+fresh evidence. This inventories the declared installed closure, not every
+possible runtime influence: interpreter/stdlib, externally loaded native/system
+libraries, arbitrary plugins and inactive/unrequested extras are excluded.
+Installed metadata, import resolution and source-validating bytecode caches remain
+trusted; capture requires a quiescent installation. Version constraints are
+recorded, not solved. Packages are not archived, and the contract does not promise
+reproducibility after an arbitrary reinstall.
 
 ### Trial ownership: typed outcomes and transactional transitions
 
@@ -388,7 +416,44 @@ checked read model, not an opaque admission capability: registry membership and
 metadata do not prove source-file integrity, physical construction, fitness or
 atomic filesystem publication. Archive/seed owners retain those checks.
 
-This milestone deliberately does not convert every search domain or every
+### Completed milestone: checked ordinary admission before reservation
+
+`admission.py` owns immutable exact-screening and independent-preflight evidence.
+Successful screening records the concrete zero-time reconstruction, closure,
+self-interference and prescribed-phase evidence, including validated cache hits.
+Preflight seals that evidence with the checked model and evaluation options.
+Model fingerprints bind structural contents rather than pickle bytes, preserving
+valid process transfers of shared geometry and noncontiguous NumPy arrays.
+Issuance binds it to the archive's immutable construction, genotype, protocol,
+candidate files, selected payload and library dependencies. A ready status alone
+cannot issue a capability.
+
+Both full-trial reservation and cheap-attempt allocation require this archive's
+issued capability inside their accounting transaction for current ordinary
+motion-discovery protocols. Promotion rechecks the retained capability. Changed
+candidate bytes, library dependencies, saved screening evidence, evaluation
+options or construction/protocol bindings reject before a new slot is consumed.
+Serial and parallel dispatch use the same owner; serialized status/report DTOs
+remain compatible. Legacy protocols, explicit requalification and existing-slot
+retries retain their prior guards rather than pretending to possess new evidence.
+
+The boundary trusts the validators, Python process and persistent evidence; it
+does not prove simulator correctness, protect against hostile Python mutation,
+or make the capability linear. Completed-observation ownership remains separate.
+
+### Completed milestone: read-only archive access outside orchestration
+
+`archive_read.py` owns URI-safe read-only SQLite access and explicit active-
+protocol decoding errors. Importing it loads neither campaign control,
+simulation nor presentation. Archive paths containing URI punctuation remain
+literal paths, and opening a missing archive cannot create a database.
+Observation compatibility and source selection now belong to `observations.py`,
+not campaign presentation/control. Preparation, workbench source lookup and the
+dashboard import these actual owners; campaign re-exports preserve existing
+callers. This closes the read-only access/selection slice, not writable archive
+lifecycle ownership or every remaining orchestration dependency.
+
+These milestones deliberately do not convert every search domain or every
 validated Python value. The remaining work is tracked by architectural boundary:
 
 1. **Ranked and bounded domains (complete for the current production domains):**
@@ -397,37 +462,47 @@ validated Python value. The remaining work is tracked by architectural boundary:
    Prefix completeness, truncation and reserved diversity remain explicit.
    Future grammar productions must join this contract rather than append to an
    already finalized domain.
-2. **Opaque validated values (started):** motion, realization and construction
-   witnesses are protected; extend ownership to admitted candidates and completed
-   observations without hiding editable input data.
-3. **Evidence distinctions (started):** repair advice and opaque scoped learned
+2. **Opaque validated values (admission slice complete; observation slice open):**
+   motion, realization and construction witnesses are protected; ordinary
+   admission now has an archive-owned checked reservation capability. Completed
+   observations still need a separately owned validated boundary.
+3. **Evidence distinctions (learning boundary complete; proof classification open):**
+   repair advice and opaque scoped learned
    conflicts are separate before search/solver consumption. Continue separating
    finite-domain rejection, exact witness rejection and verified external
    obligations; checkpoint truth remains a trusted input.
-4. **Identities, scopes and units (started):** learned conflicts are scope-bound
+4. **Identities, scopes and units (construction versions and masses complete; geometry typing open):**
+   learned conflicts are scope-bound
    and scientific identities are namespaced. Python construction-version metadata
    has one owner and a checked compiled boundary; balance-model masses use
    kilograms in checked F# code. Body/part/choice/protocol IDs, geometry units and
    coordinate spaces still need distinct types.
-5. **Trial state and ownership (started):** typed outcomes, ownership claims and
+5. **Trial state and ownership (transactional accounting complete; filesystem recovery open):**
+   typed outcomes, ownership claims and
    SQLite constraints centralize reservation, promotion, interruption, retry and
    completion. Remaining integer compatibility APIs and nontransactional
    filesystem publication still need defensive boundaries and recovery.
-6. **Lifecycle, activities and artifacts (started):** the candidate pipeline now
+6. **Lifecycle, activities and artifacts (pipeline separation complete; remaining producers open):**
+   the candidate pipeline now
    projects lifecycle, worker/media activity and proof-bound geometry separately;
    extend the contract to remaining legacy presentation and artifact producers.
-7. **Dependency direction (started):** qualification, accounting and scientific
+7. **Dependency direction (read-only archive slice complete; writable slice open):**
+   qualification, accounting and scientific
    identity kernels do not import simulation orchestration or presentation;
-   shared adapter errors have a dependency-free owner. Continue extracting
-   archive and simulation ownership from their orchestration entry points.
-8. **Evaluation compatibility (started):** new scientific signatures declare and
-   verify their physics/scoring source closure and runtime package versions.
-   Legacy equivalence rules are preserved only for historical protocols;
-   dependency packages are not transitively source-hashed.
+   shared adapter errors and read-only archive access have independent owners.
+   Observation source selection no longer belongs to campaign control. Writable
+   archive and simulation ownership still need extraction from orchestration.
+8. **Evaluation compatibility (declared runtime closure complete):** v2 binds
+   frozen scientific sources and transitive installed distribution/source/binary
+   evidence, with explicit environmental and external-library exclusions above.
+   Scientific v1 and historical equivalence rules remain versioned, not upgraded
+   by relabeling their old evidence.
 
 Each milestone must include focused regression or compile-rejection checks for
 its boundary and a concise update to this argument. Publishing a milestone does
-not activate it in a running campaign.
+not activate it in a running campaign. A dashboard server still running older
+Python modules must be restarted before preparing the next runtime; preparation
+freezes the coordinator's selected protocol, not a hot reload of its own code.
 
 The argument remains conditional on the physical model: sampled clearance is not
 continuous clearance, connected friction-pin paths are not rigidity or strength

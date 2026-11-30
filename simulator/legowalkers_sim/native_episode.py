@@ -111,6 +111,15 @@ def refresh_seed_exports(source, cache, generator):
     return target
 
 
+def _candidate_file_names(candidate, manifest):
+    names = ["manifest.json", manifest["modelFile"], "program.json", "realization.json", "gates.json", "cycle.svg"]
+    names.extend(name for name in (
+        "construction.json", "grammar.json", "initial-ground-clearance.json", "motion-phases.json",
+        "motion-space.json", "construction-proof.json", "ground-plan.json")
+        if (candidate / name).is_file())
+    return names
+
+
 def _queue(source, *, motion_source=False):
     source = source.resolve()
     summary = json.loads((source / "candidates.json").read_text())
@@ -149,12 +158,7 @@ def _queue(source, *, motion_source=False):
         if motion["genotypeId"] in identities:
             raise AdapterError("Native episode queues must not repeat a genotype.")
         identities.add(motion["genotypeId"])
-        names_to_freeze = ["manifest.json", manifest["modelFile"], "program.json", "realization.json", "gates.json", "cycle.svg"]
-        for name in ("construction.json", "grammar.json", "initial-ground-clearance.json", "motion-phases.json",
-                     "motion-space.json", "construction-proof.json", "ground-plan.json"):
-            if (candidate / name).is_file():
-                names_to_freeze.append(name)
-        for name in names_to_freeze:
+        for name in _candidate_file_names(candidate, manifest):
             path = (candidate / name).resolve()
             if path.parent != candidate:
                 raise AdapterError("Native candidate files must stay inside their candidate directory.")
@@ -313,6 +317,8 @@ class PreflightRejection(AdapterError):
 
 
 def prepare_native_candidate(manifest_path, library, options):
+    from .admission import _seal_preflight
+
     manifest = load_manifest(manifest_path)
     gates = json.loads((manifest_path.parent / "gates.json").read_text())
     if [gate["gate"] for gate in gates] != GATE_ORDER:
@@ -329,6 +335,7 @@ def prepare_native_candidate(manifest_path, library, options):
             planned_options(manifest, options)
         except AdapterError as error:
             raise PreflightRejection("evaluation-envelope-rejected", str(error), layout) from error
+    _seal_preflight(checked, manifest_path.parent, library, options)
     return checked, layout
 
 
@@ -359,9 +366,9 @@ def evaluate_native_candidate(archive, birth, manifest_path, library, options, b
         with TrialPool(archive, 1, evaluate, blender) as pool:
             pool.submit(birth, checked, options)
         return pool.failures
-    from .motion_carry import require_construction
-    require_construction(archive, birth, checked)
-    trial = archive.reserve(birth)
+    from .admission import admit
+    admission = admit(archive, birth, checked, options)
+    trial = archive.reserve(birth, admission=admission)
     output = archive.directory / "evaluations" / f"{trial:04d}"
     publish(archive)
     print(f"Native trial {trial}: {logical_foot_count(manifest)} feet, {manifest['motion']['genotypeId'][:10]}", flush=True)

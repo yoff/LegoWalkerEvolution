@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
-import importlib.metadata
 import json
 import os
 import platform
@@ -334,8 +333,11 @@ class Archive:
                                 (birth, native["batch"], native["directory"], canonical(native["files"])))
         return cursor.lastrowid, identifier
 
-    def reserve(self, birth, *, attempt=None, coordinator_pid=None, claim=None):
+    def reserve(self, birth, *, attempt=None, coordinator_pid=None, claim=None, admission=None):
+        from .admission import require_admission
+
         with atomic(self.db):
+            require_admission(self, birth, admission)
             run = self.db.execute("SELECT * FROM run").fetchone()
             used = self.db.execute("SELECT count(*) FROM evaluations").fetchone()[0]
             if attempt is None and self._has_attempts():
@@ -369,10 +371,12 @@ class Archive:
     def work_claim(self, kind, identifier):
         return self._claims.get((kind, identifier))
 
-    def start_attempt(self, birth, round_id, *, pid=None, coordinator_pid=None):
+    def start_attempt(self, birth, round_id, *, pid=None, coordinator_pid=None, admission=None):
+        from .admission import require_admission
         from .simulation_gate import GateAttemptLimit
 
         with atomic(self.db):
+            require_admission(self, birth, admission)
             slots = available_slots(self.db, round_id)
             if not slots:
                 raise GateAttemptLimit("Cheap simulation gate attempt cap reached; unused full-simulation allowance is retained.")
@@ -805,7 +809,9 @@ class Generator:
 def protocol_definition(generator, library, options, profile):
     from .motor import definition as motor_definition
     from .motion_carry import POLICY as construction_policy
-    from .scientific_identity import SCIENTIFIC_SOURCES, scientific_contract
+    from .scientific_identity import (RUNTIME_FIELD, RUNTIME_PACKAGES, SCIENTIFIC_SOURCES,
+                                      capture_scientific_runtime, scientific_contract,
+                                      scientific_runtime_sources)
     options.validate()
     try:
         compiled = json.loads(generator.invoke("construction-policy"))
@@ -818,14 +824,15 @@ def protocol_definition(generator, library, options, profile):
     sources = [*sorted((ROOT / "src/LegoWalkers.Core").glob("*.fs")),
                *[Path(__file__).with_name(name) for name in
                  ("bridge.py", "collision.py", "evaluation.py", "joint_tree.py", "spatial_gears.py", "stance_support.py", "motion_carry.py", "motor.py", "payload.py", "ground.py", "schema.py", "evolution.py",
-                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "trial_accounting.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "provenance.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
+                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "trial_accounting.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "provenance.py", "archive_read.py", "admission.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
                ROOT / "src/LegoWalkers.Cli/Program.fs"]
     sources = sorted(set(sources) | {ROOT / name for name in SCIENTIFIC_SOURCES})
     settings = asdict(options)
     settings["payload_profile"] = None
     from .cycles import FORWARD_CONVENTION_VERSION
     from .qualification import VERSION as qualification_version
-    return {
+    runtime = capture_scientific_runtime()
+    protocol = {
         "schemaVersion": 1, "grammarVersion": GRAMMAR, "simulatorRevision": SIMULATOR_REVISION,
         "categories": [category_genome(*item) for item in CATEGORIES],
         "searchPolicy": SEARCH_POLICY,
@@ -837,9 +844,9 @@ def protocol_definition(generator, library, options, profile):
                for name in ("LegoWalkers.Cli.dll", "LegoWalkers.Core.dll")},
             "z3": hashlib.sha256(construction_solver(generator).read_bytes()).hexdigest(),
         },
-        "versions": {name: importlib.metadata.version(name) for name in
-                     ("mujoco", "numpy", "lego-technic-sim", "legowalkers-sim", "jsonschema")},
-        "scientificCompatibility": scientific_contract(),
+        "versions": {name: runtime["distributions"][name]["version"] for name in RUNTIME_PACKAGES},
+        "scientificCompatibility": scientific_contract(version=2),
+        RUNTIME_FIELD: runtime,
         "evaluation": settings, "payloadProfile": profile,
         "qualification": {"policyVersion": qualification_version,
                           "maxTiltDegrees": 60, "maxClosureErrorMeters": .002,
@@ -855,6 +862,8 @@ def protocol_definition(generator, library, options, profile):
         "schedule": "Balanced foot-count bins; alternate within-bin and global elite parents. Foot count does not restrict ancestry.",
         "wagon": "Excluded from active search; historical towing results and export recipes are preserved.",
     }
+    protocol["sourceSha256"].update(scientific_runtime_sources(protocol))
+    return protocol
 
 
 def freeze_runtime(archive, protocol, generator):

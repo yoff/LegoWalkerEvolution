@@ -10,6 +10,7 @@ import sys
 import traceback
 
 from .bridge import AdapterError, write_json
+from .admission import CheckedAdmission
 from .simulation_gate import GateAttemptLimit, SimulationGateRejected
 from .trial_accounting import (AttemptState, WorkClaim, available_slots,
                                atomic, ensure_attempt_constraints, require_claim)
@@ -81,6 +82,7 @@ class Job:
     log: Path
     attempt: int | None = None
     claim: WorkClaim | None = None
+    admission: CheckedAdmission | None = None
 
 
 class TrialPool:
@@ -224,7 +226,7 @@ class TrialPool:
         if job.trial is not None:
             raise AdapterError("Simulation attempted to reserve its full trial more than once.")
         job.trial = self.archive.reserve(job.birth, attempt=job.attempt, claim=job.claim,
-                                         coordinator_pid=os.getpid())
+                                         coordinator_pid=os.getpid(), admission=job.admission)
         job.claim = self.archive.work_claim("trial", job.trial)
         with self.archive.db:
             if job.process is not None:
@@ -248,9 +250,14 @@ class TrialPool:
 
     def submit(self, birth, checked, options, *, retry=None):
         from .gallery import publish
+        from .admission import admit
         from .motion_carry import require_construction
 
-        require_construction(self.archive, birth, checked)
+        if retry is not None:
+            require_construction(self.archive, birth, checked)
+            admission = None
+        else:
+            admission = admit(self.archive, birth, checked, options)
         if retry is None and self.exhausted:
             raise GateAttemptLimit("Cheap simulation gate attempt cap reached; unused full-simulation allowance is retained.")
         if len(self.jobs) >= self.workers or (retry is None and self.full):
@@ -266,16 +273,16 @@ class TrialPool:
                 raise AdapterError("Replacement accounting requires an enabled short simulation gate.")
             attempt = self.archive.start_attempt(birth, self.round,
                                                  pid=os.getpid() if self.workers == 1 else None,
-                                                 coordinator_pid=os.getpid())
+                                                 coordinator_pid=os.getpid(), admission=admission)
             output = self.archive.directory / "simulation-attempts" / f"{attempt:04d}"
         else:
-            trial = self.archive.reserve(birth, coordinator_pid=os.getpid())
+            trial = self.archive.reserve(birth, coordinator_pid=os.getpid(), admission=admission)
             output = self.archive.directory / "evaluations" / f"{trial:04d}"
         publish(self.archive)
         print(f"Simulation {'attempt ' + str(attempt) if attempt else 'trial ' + str(trial)}: birth {birth}; workers {self.workers}.", flush=True)
         claim = self.archive.work_claim("trial" if trial is not None else "attempt",
                                         trial if trial is not None else attempt)
-        job = Job(trial, birth, None, None, output.with_suffix(".log"), attempt, claim)
+        job = Job(trial, birth, None, None, output.with_suffix(".log"), attempt, claim, admission)
         if self.workers == 1:
             try:
                 result = (self.evaluator(checked, output, options, on_gate_passed=lambda: self._promote(job))
@@ -315,7 +322,7 @@ class TrialPool:
                 else:
                     self.archive.db.execute("UPDATE simulation_attempts SET pid=?,log=? WHERE id=?",
                                             (process.pid, str(log.relative_to(self.archive.directory)), attempt))
-            self.jobs.append(Job(trial, birth, process, receiver, log, attempt, claim))
+            self.jobs.append(Job(trial, birth, process, receiver, log, attempt, claim, admission))
             registered = True
         finally:
             sender.close()

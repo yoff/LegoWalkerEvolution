@@ -1,3 +1,4 @@
+from copy import deepcopy
 import hashlib
 import ast
 import json
@@ -7,8 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from legowalkers_sim import discovery, native_episode
+from legowalkers_sim import discovery, native_episode, upgrades
 from legowalkers_sim import observations
+from legowalkers_sim.archive_read import definition
 from legowalkers_sim.bridge import AdapterError, library_fingerprint, load_manifest, write_json
 from legowalkers_sim.evaluation import EvaluationOptions
 from legowalkers_sim.evolution import Archive
@@ -16,8 +18,13 @@ from legowalkers_sim.gallery import publish
 from legowalkers_sim.observations import PHYSICS_SOURCES, evaluation_signature, reuse_observations
 from test_evolution import protocol, result
 from test_native_discovery import Proposals, mock_constructor
-from test_native_episode import native_fixture
-from test_scientific_identity import scientific_protocol, ROOT as SCIENTIFIC_ROOT
+from test_native_episode import historical_native_protocol, native_fixture
+from test_scientific_identity import (
+    installed_runtime, runtime_protocol, scientific_protocol, ROOT as SCIENTIFIC_ROOT,
+)
+from legowalkers_sim.scientific_identity import (
+    RUNTIME_FIELD, scientific_runtime_sources, verify_scientific_snapshot,
+)
 
 
 def physics_protocol():
@@ -57,6 +64,134 @@ def measured_founder(tmp_path, *, base=None, simulation_gate=None, part_proof=Tr
     directory = archive.directory
     archive.db.close()
     return source, directory
+
+
+def frozen_scientific_fixture(directory, protocol):
+    for name in scientific_runtime_sources(protocol):
+        destination = directory / "protocol-source" / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SCIENTIFIC_ROOT / name, destination)
+
+
+@pytest.fixture
+def scientific_upgrade(tmp_path, installed_runtime):
+    source, manifest = native_fixture(tmp_path)
+    original = runtime_protocol()
+    original["sourceSha256"].update(scientific_runtime_sources(original))
+    original = historical_native_protocol(original, source, discover=True)
+    old, latest = tmp_path / "old-science", tmp_path / "latest-science"
+    for directory in (old, latest):
+        archive = Archive(directory)
+        try:
+            archive.initialize(original, int(directory == old), 42, False)
+            native_episode.stage_native(archive, source)
+            if directory == old:
+                birth = archive.db.execute("SELECT id FROM births").fetchone()[0]
+                measured = result(qualified=True)
+                measured["compatibility"] = measured_compatibility(tmp_path, manifest)
+                archive.finish(archive.reserve(birth), measured)
+                write_json(directory / "evaluations/0001/result.json", measured)
+            frozen_scientific_fixture(directory, original)
+        finally:
+            archive.db.close()
+    metadata = installed_runtime.root / "leaf/leaf-1.dist-info/METADATA"
+    metadata.write_text(metadata.read_text().replace("Version: 1", "Version: 2"))
+    (installed_runtime.root / "leaf/leaf/native.so").write_bytes(b"legitimate upgraded runtime binary")
+    current = runtime_protocol()
+    current["sourceSha256"].update(scientific_runtime_sources(current))
+    return SimpleNamespace(old=old, latest=latest, original=original, current=current,
+                           library=tmp_path, source=source)
+
+
+def test_v2_upgrade_retains_historical_genotypes_without_reusing_changed_runtime_fitness(
+        scientific_upgrade, tmp_path):
+    fixture = scientific_upgrade
+    verify_scientific_snapshot(fixture.original, fixture.old / "protocol-source")
+    assert observations.historically_comparable(
+        fixture.old, fixture.original, target_source=fixture.latest)
+    with pytest.raises(AdapterError, match="runtime package evidence changed"):
+        observations.reusable(fixture.old, fixture.original, target_source=fixture.latest)
+    assert not observations.compatible_evaluation(
+        fixture.original, fixture.current, fixture.old)
+
+    target, seeds = upgrades.prepare(
+        fixture.latest, sources=[fixture.old, fixture.latest], target=tmp_path / "upgraded")
+    parents = json.loads((target / "upgrade.json").read_text())["parents"]
+    assert len(parents) == 1
+    assert parents[0]["sourceArchive"] == str(fixture.old)
+    assert parents[0]["historicalMeasurement"]
+    selected = historical_native_protocol(
+        fixture.current, seeds, discover=True, reuse_archives=[fixture.old])
+    assert observations.observation_sources([fixture.old, fixture.latest], selected, target=target) == []
+
+    archive = Archive(target)
+    try:
+        archive.initialize(selected, 0, 42, False)
+        native_episode.stage_native(archive, seeds)
+        frozen_scientific_fixture(target, selected)
+        with pytest.raises(AdapterError, match="different physics or evaluation conditions"):
+            reuse_observations(archive, fixture.library)
+        assert archive.db.execute("SELECT count(*) FROM evaluations").fetchone()[0] == 0
+        assert archive.db.execute("SELECT count(*) FROM reused_evaluations").fetchone()[0] == 0
+        assert archive.db.execute("SELECT budget FROM run").fetchone()[0] == 0
+    finally:
+        archive.db.close()
+
+
+def test_v2_reuses_complete_measurements_when_the_live_runtime_still_matches(
+        scientific_upgrade, tmp_path):
+    root = tmp_path / "matching-runtime"
+    root.mkdir()
+    source, old = measured_founder(root, base=scientific_upgrade.current)
+    frozen_scientific_fixture(old, definition(old))
+    selected = historical_native_protocol(
+        scientific_upgrade.current, source, discover=True, reuse_archives=[old])
+    assert observations.observation_sources([old], selected) == [str(old)]
+    archive = Archive(tmp_path / "matching-target")
+    try:
+        archive.initialize(selected, 0, 42, False)
+        native_episode.stage_native(archive, source)
+        frozen_scientific_fixture(archive.directory, selected)
+        reuse_observations(archive, root)
+        assert archive.db.execute("SELECT count(*) FROM evaluations").fetchone()[0] == 0
+        assert archive.db.execute("SELECT count(*) FROM reused_evaluations").fetchone()[0] == 1
+        assert archive.db.execute("SELECT budget FROM run").fetchone()[0] == 0
+    finally:
+        archive.db.close()
+
+
+@pytest.mark.parametrize("damage", ["older-source", "older-asset", "latest-asset", "claim-closure"])
+def test_historical_seed_retention_rejects_malformed_or_tampered_frozen_science(
+        scientific_upgrade, tmp_path, damage):
+    fixture = scientific_upgrade
+    if damage == "claim-closure":
+        malformed = deepcopy(fixture.original)
+        del malformed[RUNTIME_FIELD]["distributions"]["leaf"]
+        directory = tmp_path / "malformed-science"
+        archive = Archive(directory)
+        try:
+            archive.initialize(malformed, 0, 42, False)
+            native_episode.stage_native(archive, fixture.source)
+        finally:
+            archive.db.close()
+        shutil.copytree(fixture.old / "protocol-source", directory / "protocol-source")
+        fixture.old = directory
+    else:
+        directory = fixture.latest if damage == "latest-asset" else fixture.old
+        package = directory / "protocol-source/simulator/legowalkers_sim"
+        if damage == "older-source":
+            path = package / "motor.py"
+            path.write_text(path.read_text() + "\n# tampered historical science\n")
+        else:
+            (package / "workbench.html").unlink()
+    target = tmp_path / "rejected-upgrade"
+    with pytest.raises(AdapterError, match="[Ss]cientific|runtime"):
+        upgrades.prepare(fixture.latest, sources=[fixture.old, fixture.latest], target=target)
+    assert not target.exists()
+    if damage != "latest-asset":
+        with pytest.raises(AdapterError, match="[Ss]cientific|runtime"):
+            observations.compatible_evaluation(
+                definition(fixture.old), fixture.current, fixture.old)
 
 
 def test_search_changes_preserve_evaluation_identity_but_physics_changes_do_not():
@@ -182,7 +317,7 @@ def test_new_protocol_registration_freezes_the_scientific_contract(tmp_path, mon
                                 if command == "construction-policy" else "3001.dat")
     monkeypatch.setattr(evolution, "library_fingerprint", lambda *args: "fixture")
     definition = evolution.protocol_definition(generator, tmp_path, EvaluationOptions(), {})
-    assert definition["scientificCompatibility"] == scientific_contract()
+    assert definition["scientificCompatibility"] == scientific_contract(version=2)
     verify_scientific_sources(definition, SCIENTIFIC_ROOT)
     assert evaluation_signature(definition)
 
@@ -474,6 +609,10 @@ def test_incompatible_observations_are_rejected_before_new_trials(tmp_path, chan
 
 
 def test_four_new_trials_are_balanced_across_both_neighborhoods_with_a_reused_founder(tmp_path, monkeypatch):
+    from legowalkers_sim import admission
+    from test_native_episode import seal_fixture_preflight
+
+    monkeypatch.setattr(admission, "_seal_preflight", seal_fixture_preflight)
     source, old = measured_founder(tmp_path)
     second = tmp_path / "second"
     second.mkdir()
@@ -505,7 +644,7 @@ def test_four_new_trials_are_balanced_across_both_neighborhoods_with_a_reused_fo
     monkeypatch.setattr(native_episode, "mass_layout_gate", lambda *args: {"gate": {"outcome": "pass"}})
     monkeypatch.setattr(native_episode, "evaluate", evaluate)
     try:
-        discovery.search_discovery(archive, Proposals(siblings=2), pool, tmp_path, EvaluationOptions())
+        discovery.search_discovery(archive, Proposals(siblings=2), pool, tmp_path, EvaluationOptions(duration=20))
         assert len(calls) == 4 and archive.counts() == {"complete": 4}
         roots = [archive.founder(row[0]) for row in archive.db.execute("SELECT birth FROM evaluations")]
         assert roots.count(1) == roots.count(2) == 2

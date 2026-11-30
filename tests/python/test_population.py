@@ -8,8 +8,8 @@ from legowalkers_sim.bridge import AdapterError
 from legowalkers_sim.evaluation import EvaluationOptions
 from legowalkers_sim.evolution import Archive, fitness
 from test_evolution import protocol, result
-from test_native_discovery import Proposals, setup_discovery
-from test_native_episode import native_fixture
+from test_native_discovery import Proposals, setup_discovery, reserve_fixture_candidate
+from test_native_episode import native_fixture, historical_native_protocol
 
 
 @pytest.fixture
@@ -113,13 +113,13 @@ def test_population_upgrades_keep_multiple_parents_and_their_original_family(tmp
         assert archive.db.execute("SELECT * FROM evaluations").fetchall() == before
         upgraded = Archive(target)
         try:
-            upgraded.initialize(native_episode.native_protocol(protocol(), seeds, discover=True), 3, 42, False)
+            upgraded.initialize(native_episode.native_protocol(archive.protocol(), seeds, discover=True), 3, 42, False)
             native_episode.stage_native(upgraded, seeds)
             groups = population.family_map(upgraded)
             assert groups == {1: 1, 2: 1, 3: 1}
             assert discovery._neighborhood(upgraded) == 1
             for birth in (1, 2, 3):
-                upgraded.finish(upgraded.reserve(birth), result(qualified=True))
+                upgraded.finish(reserve_fixture_candidate(upgraded, birth), result(qualified=True))
             assert len(population.members(upgraded)) == 3
             assert {row["family"] for row in population.members(upgraded)} == {1}
             again, _ = upgrades.prepare(target)
@@ -133,7 +133,7 @@ def test_population_upgrades_keep_multiple_parents_and_their_original_family(tmp
 
 def test_first_population_upgrade_seeds_the_current_elite_without_discarding_other_data(tmp_path):
     source, _ = native_fixture(tmp_path)
-    definition = copy.deepcopy(native_episode.native_protocol(protocol(), source, discover=True))
+    definition = historical_native_protocol(protocol(), source, discover=True)
     del definition["nativeDiscovery"]["population"]
     definition["nativeDiscovery"]["version"] = "native-discovery-v5"
     archive = Archive(tmp_path / "legacy")
@@ -168,10 +168,10 @@ def test_running_and_failed_trials_are_not_population_parents(tmp_path, monkeypa
     source, _, archive, _ = setup_discovery(tmp_path, monkeypatch, budget=3)
     try:
         native_episode.stage_native(archive, source)
-        archive.finish(archive.reserve(1), result(qualified=True))
+        archive.finish(reserve_fixture_candidate(archive, 1), result(qualified=True))
         discovery._propose(archive, Proposals(siblings=2), 1, 1)
-        archive.reserve(2)
-        archive.finish(archive.reserve(3), error="fixture failure", status="failed")
+        reserve_fixture_candidate(archive, 2)
+        archive.finish(reserve_fixture_candidate(archive, 3), error="fixture failure", status="failed")
         assert [row["birth"] for row in population.members(archive)] == [1]
     finally:
         archive.db.close()

@@ -9,8 +9,8 @@ from legowalkers_sim import discovery, native_episode, prescreen, screening
 from legowalkers_sim.bridge import AdapterError, load_manifest
 from legowalkers_sim.evolution import Archive
 from test_evolution import protocol, result
-from test_native_discovery import Proposals
-from test_native_episode import native_fixture
+from test_native_discovery import Proposals, reserve_fixture_candidate
+from test_native_episode import native_fixture, seal_fixture_preflight
 
 
 def screened_fixture(batch, output, design, manifest, library, options, stage):
@@ -27,10 +27,12 @@ def screened_fixture(batch, output, design, manifest, library, options, stage):
         os._exit(7)
     if mode == "rejected":
         return {"status": "mass-layout-rejected", "checks": 1, "error": "Invalid mass layout fixture."}
+    checked = SimpleNamespace(manifest=load_manifest(manifest), report={"pid": os.getpid()},
+                              reject=getattr(options, "reject_prefix", False))
+    seal_fixture_preflight(checked, manifest.parent, library, options)
     return {"status": "invalid" if mode == "invalid-status" else "ready",
             "checks": 2 if mode == "invalid-checks" else 1,
-            "checked": SimpleNamespace(manifest=load_manifest(manifest), report={"pid": os.getpid()},
-                                       reject=getattr(options, "reject_prefix", False))}
+            "checked": checked}
 
 
 @pytest.fixture
@@ -167,11 +169,14 @@ def test_dispatch_collects_admissions_and_refills_workers_while_real_constructio
             assert not self.jobs
 
         def submit(self, birth, checked, settings):
+            from legowalkers_sim import admission
+
             assert observed, "Admission results were not collected during construction."
             motion_carry.require_construction(archive, birth, checked)
             measured = result(qualified=True)
             measured["metrics"]["logicalFootCount"] = len(checked.manifest["feet"])
-            archive.finish(archive.reserve(birth), measured)
+            capability = admission.admit(archive, birth, checked, settings)
+            archive.finish(archive.reserve(birth, admission=capability), measured)
 
     monkeypatch.setattr(prescreen, "ScreeningPool", Screens)
     try:
@@ -465,7 +470,7 @@ def test_parallel_screening_and_prefix_handoffs_respect_full_budget_and_normal_c
 
     source, _, archive, _ = setup_discovery(tmp_path, monkeypatch, budget=4, screening_workers=2, replacement=True)
     native_episode.stage_native(archive, source)
-    archive.finish(archive.reserve(1), result(qualified=True))
+    archive.finish(reserve_fixture_candidate(archive, 1), result(qualified=True))
     settings = options(short_gate=2, reject_prefix=reject)
     actual_pool = FixtureScreens
     monkeypatch.setattr(prescreen, "ScreeningPool",

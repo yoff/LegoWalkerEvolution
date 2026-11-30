@@ -323,14 +323,13 @@ def test_compact_payload_is_safe_and_labels_contributions_without_rewriting_arch
 
 
 def test_compact_population_matches_ordinary_retention_without_archive_migrations(tmp_path):
-    from legowalkers_sim.native_episode import native_protocol
     from legowalkers_sim.population import members
-    from test_native_episode import native_fixture
+    from test_native_episode import native_fixture, historical_native_protocol
 
     source, manifest = native_fixture(tmp_path)
     value = Archive(tmp_path / "population")
     try:
-        value.initialize(native_protocol(protocol(), source, discover=True), 1, 42, False)
+        value.initialize(historical_native_protocol(protocol(), source, discover=True), 1, 42, False)
         child, _ = value.record_native_birth(manifest)
         value.finish(value.reserve(child), result(qualified=True))
         before = list(value.db.iterdump())

@@ -19,7 +19,7 @@ from legowalkers_sim import leg_family_migration, upgrades
 from test_campaign import setup
 from test_evolution import result
 from test_native_discovery import Proposals, setup_discovery
-from test_native_episode import native_fixture
+from test_native_episode import native_fixture, historical_native_protocol
 
 
 OLD_REVISION = "7db4596fe7f970fadc7b53893be32b4b93249d9e"
@@ -28,7 +28,7 @@ OLD_REVISION = "7db4596fe7f970fadc7b53893be32b4b93249d9e"
 @pytest.mark.parametrize("qualified", [True, False])
 def test_invalidated_results_are_not_current_evidence_and_raw_results_survive(tmp_path, qualified):
     source, data = native_fixture(tmp_path)
-    protocol = native_episode.native_protocol({"simulatorRevision": OLD_REVISION}, source, discover=True)
+    protocol = historical_native_protocol({"simulatorRevision": OLD_REVISION}, source, discover=True)
     archive = Archive(tmp_path / "legacy")
     try:
         archive.initialize(protocol, 1, 42, False)
@@ -205,7 +205,7 @@ def test_ancestry_lookup_is_read_only_even_while_another_cursor_reads_history(tm
     source, data = native_fixture(tmp_path)
     archive = Archive(tmp_path / "history")
     try:
-        archive.initialize(native_episode.native_protocol({}, source, discover=True), 2, 42, False)
+        archive.initialize(historical_native_protocol({}, source, discover=True), 2, 42, False)
         native_episode.stage_native(archive, source)
         second, _ = archive.record_native_birth(data, parent=1)
         archive.finish(archive.reserve(1), result(qualified=True))

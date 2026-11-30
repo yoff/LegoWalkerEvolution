@@ -100,7 +100,7 @@ def test_screening_cache_versions_preserve_previous_reports(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("filename", ["joint_tree.py", "spatial_gears.py", "stance_support.py"])
 def test_joint_tree_changes_invalidate_scientific_and_screening_fingerprints(tmp_path, monkeypatch, filename):
-    from legowalkers_sim import evolution
+    from legowalkers_sim import evolution, scientific_identity
     from legowalkers_sim.evaluation import EvaluationOptions
     for name in ("LegoWalkers.Cli.dll", "LegoWalkers.Core.dll", "z3"):
         path = tmp_path / name
@@ -121,7 +121,13 @@ def test_joint_tree_changes_invalidate_scientific_and_screening_fingerprints(tmp
         contents = read_bytes(path)
         return contents+b"\n# fixture change" if path.name == filename else contents
 
+    file_digest = scientific_identity._file_digest
+
+    def changed_digest(path):
+        return hashlib.sha256(changed(path)).hexdigest() if path.name == filename else file_digest(path)
+
     monkeypatch.setattr(Path, "read_bytes", changed)
+    monkeypatch.setattr(scientific_identity, "_file_digest", changed_digest)
     updated = evolution.protocol_definition(generator, tmp_path, EvaluationOptions(), {})
     assert updated["sourceSha256"][key] != original["sourceSha256"][key]
     assert screening._protocol(False)["sourceSha256"] != original_screen["sourceSha256"]
@@ -142,10 +148,12 @@ def test_runtime_preparation_rejects_stale_or_invalid_compiler_policy_before_rea
         protocol_definition(SimpleNamespace(invoke=invoke), tmp_path, EvaluationOptions(), {})
 
 def test_upgrade_preserves_source_authorization_and_records_cross_archive_parents(tmp_path):
+    from test_native_episode import historical_native_protocol
+
     source, data = native_fixture(tmp_path)
     directory = tmp_path / "campaign"
     archive = Archive(directory)
-    archive.initialize(native_protocol(protocol(), source, discover=True), 4, 42, False)
+    archive.initialize(historical_native_protocol(protocol(), source, discover=True), 4, 42, False)
     stage_native(archive, source)
     birth = archive.db.execute("SELECT id FROM births").fetchone()[0]
     archive.finish(archive.reserve(birth), result())

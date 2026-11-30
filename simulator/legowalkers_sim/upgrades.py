@@ -12,13 +12,13 @@ import time
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from .archive_read import database, definition
 from .bridge import AdapterError, write_json
 from .evolution import Archive, ROOT, now
 from .provenance import parse_upgrade, read_upgrade
 
 
 def _origin(directory, birth, seen=()):
-    from .campaign import database
     directory = Path(directory).resolve()
     if (directory, birth) in seen:
         raise AdapterError("Upgrade ancestry contains a cycle.")
@@ -77,7 +77,7 @@ def representatives(sources):
 
 
 def _population_seeds(sources):
-    from .campaign import definition, reusable
+    from .observations import historically_comparable
     from .population import retain
 
     latest = Path(sources[-1]).resolve()
@@ -85,7 +85,8 @@ def _population_seeds(sources):
     candidates = []
     for directory in reversed(sources):
         directory = Path(directory).resolve()
-        if directory != latest and not reusable(directory, target, target_source=latest):
+        comparable = historically_comparable(directory, target, target_source=latest)
+        if directory != latest and not comparable:
             continue
         archive = Archive(directory)
         try:

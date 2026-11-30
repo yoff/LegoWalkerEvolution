@@ -1,6 +1,8 @@
 import json
 import os
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 import subprocess
 from types import SimpleNamespace
 
@@ -12,8 +14,55 @@ from legowalkers_sim.bridge import AdapterError, load_manifest, logical_foot_cou
 from legowalkers_sim.evaluation import EvaluationOptions, motor_speed
 from legowalkers_sim.evolution import Archive, ROOT, SEARCH_POLICY
 from legowalkers_sim.payload import load_profile
+from legowalkers_sim.admission import _seal_preflight as owner_seal_preflight
 from test_evolution import result
 from test_screening import batch_fixture
+
+
+def historical_native_protocol(base, source, **options):
+    """Synthetic saved observations predate the current construction/admission contract."""
+    from copy import deepcopy
+
+    definition = deepcopy(native_episode.native_protocol(base, source, **options))
+    definition.get("nativeDiscovery", {}).pop("motionCarryForward", None)
+    return definition
+
+
+def seal_fixture_preflight(checked, candidate, library, options):
+    """Mock exact reconstruction, while exercising the real evidence/issuance boundary."""
+    from legowalkers_sim import admission
+    from legowalkers_sim.bridge import library_fingerprint
+
+    candidate = Path(candidate)
+    root = candidate.parent.parent / "admission-fixture"
+    library = root / "library"
+    (library / "parts").mkdir(parents=True, exist_ok=True)
+    (library / "p").mkdir(exist_ok=True)
+    for part in checked.manifest["parts"]:
+        path = library / "parts" / part["part"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("0 Mock library dependency; reconstruction is supplied by the test.\n")
+    dependencies = library_fingerprint(library, [part["part"] for part in checked.manifest["parts"]])
+    selected = screening._selected_protocol(True, options.payload_profile)
+    report = {
+        "status": "ready-for-dynamics", "assemblyId": checked.manifest["motion"]["assemblyId"],
+        "loadOnly": {"simulationSeconds": 0, "dynamicTrials": 0, "maxClosureErrorMeters": 0,
+                     "initialSelfInterference": []},
+        "gates": [{"gate": "simulator-reconstruction", "outcome": "pass",
+                   "code": "reconstructed-and-loaded-at-time-zero"}],
+    }
+    if (candidate / "motion-phases.json").is_file():
+        report["phaseClearance"] = {"status": "clear-at-sampled-phases", "sampledPoses": 73, "contacts": []}
+        report["gates"].append({"gate": "full-phase-clearance", "outcome": "pass"})
+    database = root / "candidates.sqlite3"
+    identifier = report["assemblyId"]
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS protocol(id INTEGER PRIMARY KEY,json TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS assemblies(screening_id TEXT PRIMARY KEY,report TEXT NOT NULL)")
+        db.execute("INSERT OR REPLACE INTO protocol VALUES(1,?)", (json.dumps(selected),))
+        db.execute("INSERT OR REPLACE INTO assemblies VALUES(?,?)", (identifier, json.dumps(report)))
+    admission._remember_exact(candidate, library, selected, database, identifier, report, dependencies)
+    owner_seal_preflight(checked, candidate, library, options)
 
 
 def native_fixture(tmp_path, feet=3):

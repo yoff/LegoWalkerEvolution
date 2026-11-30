@@ -12,8 +12,8 @@ from legowalkers_sim.evaluation import EvaluationOptions
 from legowalkers_sim.evolution import Generator, identity
 from legowalkers_sim.screening_reports import motion_repair_hints, repair_hints
 from test_bridge import scene_data
-from test_native_discovery import Proposals, setup_discovery
-from test_native_episode import native_fixture
+from test_native_discovery import Proposals, setup_discovery, admit_fixture_candidate
+from test_native_episode import native_fixture, seal_fixture_preflight
 from test_screening import batch_fixture, mock_reconstruction
 
 
@@ -333,7 +333,8 @@ def test_moving_rejections_enter_bounded_repair_selection_without_inheriting_fit
                 stanceSupport={"version": recorded["version"], "status": "measured", "unsupportedFraction": .2},
                 groundContact={"forbiddenContactDetected": True})
         if full_trial:
-            trial = archive.reserve(1)
+            from test_native_discovery import reserve_fixture_candidate
+            trial = reserve_fixture_candidate(archive, 1)
             from test_evolution import result
             measured = result()
             measured["metrics"]["rankingRejectionReasons"] = report["reasons"]
@@ -349,8 +350,8 @@ def test_moving_rejections_enter_bounded_repair_selection_without_inheriting_fit
             ensure_attempt_schema(archive.db)
             with archive.db:
                 archive.db.execute("INSERT INTO simulation_gate_rounds(id,full_budget,attempt_limit,created) VALUES (1,1,4,'now')")
-                archive.db.execute("INSERT INTO simulation_attempts(id,birth,round,slot,status,started) VALUES (1,1,1,1,'rejected','now')")
-                archive.db.execute("UPDATE births SET status='simulation-rejected' WHERE id=1")
+            attempt = archive.start_attempt(1, 1, admission=admit_fixture_candidate(archive, 1))
+            archive.finish_attempt(attempt, "Synthetic moving rejection.", "rejected")
             write_json(archive.directory / "simulation-attempts/0001/simulation-gate.json", report)
         expected = motion_repair_hints(report)
         if stance:
@@ -433,7 +434,9 @@ def screened_feedback_fixture(batch, output, design, manifest, library, options,
                    {"results": [feedback_report(Path(manifest).parent, data)]})
         return {"status": "screening-rejected", "checks": 1, "error": "Partition mismatch fixture."}
     stage("preflight")
-    return {"status": "ready", "checks": 1, "checked": SimpleNamespace(manifest=data, report={})}
+    checked = SimpleNamespace(manifest=data, report={})
+    seal_fixture_preflight(checked, Path(manifest).parent, library, options)
+    return {"status": "ready", "checks": 1, "checked": checked}
 
 
 @pytest.mark.parametrize("workers", [1, 2])
@@ -452,7 +455,8 @@ def test_dispatch_repairs_rejected_founder_before_abandoning_its_motion(tmp_path
         return {"counts": {"reconstructionAttempts": 1}, "results": [report]}
 
     monkeypatch.setattr(discovery, "screen_batch", screen)
-    actual_pool = prescreen.ScreeningPool
+    from test_prescreen import FixtureScreens
+    actual_pool = FixtureScreens
     monkeypatch.setattr(prescreen, "ScreeningPool",
                         lambda *args: actual_pool(*args, evaluator=screened_feedback_fixture))
     try:

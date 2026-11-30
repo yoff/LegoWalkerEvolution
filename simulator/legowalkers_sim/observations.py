@@ -1,4 +1,4 @@
-"""Reuse immutable measurements only across identical evaluation conditions."""
+"""Historical scientific comparison and independently verified measurement reuse."""
 
 import ast
 import hashlib
@@ -7,10 +7,12 @@ from pathlib import Path
 import shutil
 import sqlite3
 
+from .archive_read import database, definition
 from .bridge import AdapterError, library_fingerprint, load_manifest, write_json
 from .evolution import ROOT, canonical, identity
 from .scientific_identity import (
-    PROTOCOL_FIELD, ScientificContractError, scientific_signature, verify_scientific_sources,
+    PROTOCOL_FIELD, ScientificContractError, scientific_signature, verify_scientific_snapshot,
+    verify_scientific_sources,
 )
 
 # Historical protocols retain this exact list and their original equivalence rules.
@@ -183,6 +185,12 @@ def _legacy_evaluation_signature(protocol):
 
 
 def compatible_evaluation(original, target, source, *, manifest=None, target_source=None):
+    """Compatibility that may authorize reuse, including the live v2 runtime."""
+    return _compatible_evaluation(original, target, source, manifest=manifest,
+                                  target_source=target_source, require_runtime=True)
+
+
+def _compatible_evaluation(original, target, source, *, manifest, target_source, require_runtime):
     from .evolution import evidence_invalidation
     if evidence_invalidation(original) or evidence_invalidation(target):
         return False
@@ -192,9 +200,13 @@ def compatible_evaluation(original, target, source, *, manifest=None, target_sou
         if PROTOCOL_FIELD not in original or PROTOCOL_FIELD not in target:
             return False
         try:
-            verify_scientific_sources(original, Path(source) / "protocol-source")
-            verify_scientific_sources(target, target_root)
-            return scientific_signature(original) == scientific_signature(target)
+            verify_scientific_snapshot(original, Path(source) / "protocol-source")
+            verify_scientific_snapshot(target, target_root)
+            if scientific_signature(original) != scientific_signature(target):
+                return False
+            if require_runtime:
+                verify_scientific_sources(target, target_root)
+            return True
         except ScientificContractError as error:
             raise AdapterError(str(error)) from error
     adjusted = {**original, "sourceSha256": dict(original.get("sourceSha256", {}))}
@@ -234,6 +246,73 @@ def compatible_evaluation(original, target, source, *, manifest=None, target_sou
             return False
         adjusted["sourceSha256"][name] = target["sourceSha256"][name]
     return evaluation_signature(adjusted) == evaluation_signature(target)
+
+
+def reusable(source, target, *, designs=None, target_source=None):
+    """Whether archived measurements may become current-runtime observations."""
+    return _reusable(source, target, designs=designs, target_source=target_source, historical=False)
+
+
+def historically_comparable(source, target, *, target_source, designs=None):
+    """Compare frozen measurements for genotype ranking, never for fitness reuse.
+
+    Both protocols belong to historical archives. The new runtime must perform
+    its independent reusable()/compatible_evaluation() checks before importing
+    any result, even if this historical-only comparison returned True.
+    """
+    if target_source is None:
+        raise AdapterError("Historical comparison requires an archived target snapshot.")
+    return _reusable(source, target, designs=designs, target_source=target_source, historical=True)
+
+
+def _reusable(source, target, *, designs, target_source, historical):
+    original = definition(source)
+
+    def compatible(manifest=None):
+        return _compatible_evaluation(original, target, Path(source), manifest=manifest,
+                                      target_source=target_source, require_runtime=not historical)
+
+    if historical and (PROTOCOL_FIELD in original or PROTOCOL_FIELD in target):
+        return compatible()
+    required = ("simulatorRevision", "versions", "evaluation",
+                "payloadProfile", "qualification", "controller")
+    names = [f"simulator/legowalkers_sim/{name}" for name in PHYSICS_SOURCES]
+    if original.get("evaluation", {}).get("cycle_aware"):
+        names.append("simulator/legowalkers_sim/cycles.py")
+    if any(key not in original for key in required) or any(name not in original.get("sourceSha256", {}) for name in names):
+        return False
+    if original["simulatorRevision"] != target.get("simulatorRevision"):
+        return False
+    if compatible():
+        return True
+    if "simulator/legowalkers_sim/support_surfaces.py" not in target.get("sourceSha256", {}):
+        return False
+    with database(source) as db:
+        measured = [row[0] for row in db.execute("""
+            SELECT DISTINCT b.design FROM births b
+            WHERE EXISTS(SELECT 1 FROM evaluations e WHERE e.birth=b.id AND e.status='complete')
+            OR EXISTS(SELECT 1 FROM reused_evaluations r WHERE r.birth=b.id)
+        """) if designs is None or row[0] in designs]
+    return bool(measured) and all(
+        compatible(manifest=load_manifest(Path(source) / "designs" / design / "candidate/manifest.json"))
+        for design in measured)
+
+
+def observation_sources(paths, protocol, *, target=None):
+    from .upgrades import design_aliases
+    aliases = design_aliases(target) if target is not None else {}
+    pending = set(protocol["nativeCandidates"])
+    pending -= set(protocol.get("requalificationCandidates", []))
+    selected = []
+    for path in reversed(paths):
+        with database(path) as db:
+            measured = {row[0] for row in db.execute(
+                "SELECT b.design FROM births b JOIN evaluations e ON e.birth=b.id WHERE e.status='complete'")}
+        matching = {design for design in measured if aliases.get(design, design) in pending}
+        if matching and reusable(path, protocol, designs=matching):
+            selected.append(str(path))
+            pending -= {aliases.get(design, design) for design in matching}
+    return selected
 
 
 def reuse_observations(archive, library):

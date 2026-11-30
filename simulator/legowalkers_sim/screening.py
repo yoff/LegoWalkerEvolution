@@ -33,7 +33,7 @@ def _digest(value):
 def _protocol(load_model):
     from lego_technic_sim.physics import unit_builder
     sources = [Path(__file__).with_name(name) for name in
-               ("screening.py", "screening_reports.py", "bridge.py", "collision.py", "evaluation.py", "joint_tree.py", "spatial_gears.py", "stance_support.py", "motion_carry.py", "motor.py", "payload.py",
+               ("screening.py", "screening_reports.py", "admission.py", "bridge.py", "collision.py", "evaluation.py", "joint_tree.py", "spatial_gears.py", "stance_support.py", "motion_carry.py", "motor.py", "payload.py",
                 "ground.py", "schema.py", "cycles.py", "mass_layout.py", "phase_clearance.py")]
     sources.extend(sorted(Path(unit_builder.__file__).parent.glob("*.py")))
     fingerprint = hashlib.sha256()
@@ -212,6 +212,10 @@ def screen_batch(source: Path, output: Path, library: Path, *, max_checks=32, lo
                             report["jointPreservation"] = previous_report["jointPreservation"]
                         if "phaseClearance" in previous_report:
                             report["phaseClearance"] = previous_report["phaseClearance"]
+                    if previous_status == "ready-for-dynamics":
+                        from .admission import _remember_exact
+                        _remember_exact(candidate, library, protocol, output / "candidates.sqlite3",
+                                        screening_id, previous_report, dependencies)
                     results.append(report)
                     progress.finish("cached", f"Saved screening outcome: {previous_status}; not rerun.")
                     if observer:
@@ -323,6 +327,10 @@ def screen_batch(source: Path, output: Path, library: Path, *, max_checks=32, lo
                            (screening_id, report["assemblyId"], json.dumps(report, allow_nan=False)))
                 db.commit()
                 write_json(output/"reports"/f"{screening_id}.json", report)
+                if report["status"] == "ready-for-dynamics":
+                    from .admission import _remember_exact
+                    _remember_exact(candidate, library, protocol, output / "candidates.sqlite3",
+                                    screening_id, report, dependencies)
             results.append(report)
             if observer:
                 observer(entry["genotypeId"], report)

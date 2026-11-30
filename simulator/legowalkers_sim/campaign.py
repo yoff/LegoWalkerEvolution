@@ -14,25 +14,14 @@ from html.parser import HTMLParser
 from urllib.parse import quote, urljoin
 import uuid
 
-from .bridge import AdapterError, load_manifest
+from .archive_read import database, definition
+from .bridge import AdapterError
 from .evolution import canonical, evidence_invalidation, is_qualified, locked, now
 from .gallery import atomic_text, document, esc
-from .observations import PHYSICS_SOURCES, compatible_evaluation
+from .observations import observation_sources, reusable
 from .pipeline import qualified_walkers, recent_qualified
 from .provenance import ImportedFounder, classify_parents, read_upgrade
 from .upgrades import prepare
-
-
-@contextlib.contextmanager
-def database(directory):
-    with contextlib.closing(sqlite3.connect(f"file:{Path(directory) / 'archive.sqlite3'}?mode=ro", uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        yield db
-
-
-def definition(directory):
-    with database(directory) as db:
-        return json.loads(db.execute("SELECT p.definition FROM protocols p JOIN run r ON r.protocol=p.id").fetchone()[0])
 
 
 def require_active(directory):
@@ -66,51 +55,6 @@ def runtime_identity(protocol):
     return canonical({key: value for key, value in protocol.items()
                       if key not in ("id", "candidateBatch", "nativeCandidates", "reuseArchives",
                                      "requalificationCandidates", "deferredConstruction")})
-
-
-def reusable(source, target, *, designs=None, target_source=None):
-    original = definition(source)
-    required = ("simulatorRevision", "versions", "evaluation",
-                "payloadProfile", "qualification", "controller")
-    names = [f"simulator/legowalkers_sim/{name}" for name in PHYSICS_SOURCES]
-    if original.get("evaluation", {}).get("cycle_aware"):
-        names.append("simulator/legowalkers_sim/cycles.py")
-    if any(key not in original for key in required) or any(name not in original.get("sourceSha256", {}) for name in names):
-        return False
-    if original["simulatorRevision"] != target.get("simulatorRevision"):
-        return False
-    if compatible_evaluation(original, target, Path(source), target_source=target_source):
-        return True
-    if "simulator/legowalkers_sim/support_surfaces.py" not in target.get("sourceSha256", {}):
-        return False
-    with database(source) as db:
-        measured = [row[0] for row in db.execute("""
-            SELECT DISTINCT b.design FROM births b
-            WHERE EXISTS(SELECT 1 FROM evaluations e WHERE e.birth=b.id AND e.status='complete')
-            OR EXISTS(SELECT 1 FROM reused_evaluations r WHERE r.birth=b.id)
-        """) if designs is None or row[0] in designs]
-    return bool(measured) and all(
-        compatible_evaluation(original, target, Path(source),
-                              manifest=load_manifest(Path(source) / "designs" / design / "candidate/manifest.json"),
-                              target_source=target_source)
-        for design in measured)
-
-
-def observation_sources(paths, protocol, *, target=None):
-    from .upgrades import design_aliases
-    aliases = design_aliases(target) if target is not None else {}
-    pending = set(protocol["nativeCandidates"])
-    pending -= set(protocol.get("requalificationCandidates", []))
-    selected = []
-    for path in reversed(paths):
-        with database(path) as db:
-            measured = {row[0] for row in db.execute(
-                "SELECT b.design FROM births b JOIN evaluations e ON e.birth=b.id WHERE e.status='complete'")}
-        matching = {design for design in measured if aliases.get(design, design) in pending}
-        if matching and reusable(path, protocol, designs=matching):
-            selected.append(str(path))
-            pending -= {aliases.get(design, design) for design in matching}
-    return selected
 
 
 class VersionHTML(HTMLParser):

@@ -1,5 +1,7 @@
 import json
+import multiprocessing
 import sqlite3
+from contextlib import closing
 import subprocess
 import shutil
 import time
@@ -8,10 +10,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import numpy as np
 
 from legowalkers_sim import motion_carry, native_episode
 from legowalkers_sim.bridge import AdapterError, SIMULATOR_REVISION, load_manifest, write_json
 from legowalkers_sim.evolution import Archive, Generator, ROOT
+from legowalkers_sim.evaluation import EvaluationOptions
 from test_native_discovery import Proposals, setup_discovery
 from test_native_episode import native_fixture
 from test_native_discovery import mock_constructor
@@ -21,6 +25,33 @@ from test_evolution import protocol
 def pending(archive):
     return archive.db.execute(
         "SELECT c.*,b.design FROM native_candidates c JOIN births b ON b.id=c.birth WHERE c.birth=1").fetchone()
+
+
+def physical_model_fixture(manifest):
+    from lego_technic_sim.ldraw.model import LDrawBuild, LDrawPart, Triangle
+    from lego_technic_sim.physics.connection_ports import ConnectionPort, PortType
+    from lego_technic_sim.physics.model import Joint, JointType, PhysicsScene, Unit
+    from legowalkers_sim.bridge import CheckedModel
+
+    vector = np.arange(6.0)[::2]
+    port = ConnectionPort(PortType.AXLE_HOLE, vector, np.eye(3)[:, ::-1])
+    part = LDrawPart("3701.dat", 16, np.eye(4)[:, ::-1],
+                     [Triangle(vector, vector + 1, vector + 2, 16)], [port])
+    build = LDrawBuild("admission-transfer", [part])
+    scene = PhysicsScene(
+        [Unit([part], 1., vector), Unit([], .5, np.zeros(3))],
+        [Joint(0, 1, JointType.REVOLUTE, vector, np.array([0., 0., 1.]))],
+        [], [], np.array([0., -9.81, 0.]))
+    return CheckedModel(manifest, scene, {"chassis": 0}, {"hinge": 0}, {}, build)
+
+
+def transferred_physical_model(checked, sender):
+    from legowalkers_sim.admission import _model
+
+    try:
+        sender.send((_model(checked), checked))
+    finally:
+        sender.close()
 
 
 @pytest.mark.integration
@@ -170,6 +201,313 @@ def test_unbuilt_motion_cannot_reserve_a_trial(tmp_path, monkeypatch):
         with pytest.raises(AdapterError, match="inherited hardware"):
             motion_carry.require_construction(archive, 1, checked)
         assert archive.counts() == {}
+    finally:
+        archive.db.close()
+
+
+def checked_motion_admission(tmp_path, monkeypatch, *, replacement=False, model_factory=None):
+    from legowalkers_sim import admission
+
+    source, _, archive, _ = setup_discovery(tmp_path, monkeypatch, replacement=replacement)
+    native_episode.stage_native(archive, source)
+    constructed = motion_carry.ensure_pending(archive, pending(archive), Proposals(), tmp_path)
+    candidate = archive.directory / constructed["batch"] / constructed["directory"]
+    options = EvaluationOptions(short_gate=2 if replacement else 0)
+    if model_factory is not None:
+        monkeypatch.setattr(native_episode, "check", lambda path, library: model_factory(load_manifest(path)))
+    checked, _ = native_episode.prepare_native_candidate(candidate / "manifest.json", tmp_path, options)
+    return archive, candidate, checked, options, admission.admit(archive, 1, checked, options)
+
+
+def test_current_construction_and_ready_dtos_do_not_invent_checked_admission(tmp_path, monkeypatch):
+    from legowalkers_sim import admission
+
+    archive, _, checked, options, capability = checked_motion_admission(tmp_path, monkeypatch)
+    try:
+        fake = SimpleNamespace(manifest=checked.manifest, report={"status": "ready-for-dynamics"})
+        with pytest.raises(AdapterError, match="independently checked admission"):
+            admission.admit(archive, 1, fake, options)
+        with pytest.raises(AdapterError, match="checked admission capability"):
+            admission.require_admission(archive, 1, {"status": "ready", "birth": 1})
+        admission.require_admission(archive, 1, capability)
+        assert archive.counts() == {}
+    finally:
+        archive.db.close()
+
+
+def test_checked_admission_is_archive_owned(tmp_path, monkeypatch):
+    import copy
+    import pickle
+    from legowalkers_sim import admission
+
+    archive, _, checked, options, capability = checked_motion_admission(tmp_path, monkeypatch)
+    other = Archive(archive.directory)
+    try:
+        with pytest.raises(AdapterError, match="only be issued"):
+            admission.CheckedAdmission()
+        for forged in (copy.copy(capability), pickle.loads(pickle.dumps(capability)),
+                       object.__new__(admission.CheckedAdmission)):
+            with pytest.raises(AdapterError, match="checked admission capability"):
+                admission.require_admission(archive, 1, forged)
+        with pytest.raises(AdapterError, match="checked admission capability"):
+            admission.require_admission(other, 1, capability)
+        with pytest.raises(AdapterError, match="checked admission capability"):
+            admission.require_admission(archive, 2, capability)
+        assert archive.counts() == {}
+    finally:
+        other.db.close()
+        archive.db.close()
+
+
+def test_real_model_preflight_survives_spawn_with_shared_noncontiguous_geometry(tmp_path, monkeypatch):
+    from legowalkers_sim import admission
+
+    archive, _, checked, options, _ = checked_motion_admission(
+        tmp_path, monkeypatch, model_factory=physical_model_fixture)
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    process = context.Process(target=transferred_physical_model, args=(checked, sender))
+    try:
+        original = admission._model(checked)
+        assert not checked.build.parts[0].transform.flags.c_contiguous
+        process.start()
+        sender.close()
+        assert receiver.poll(30), "Real-model transfer worker did not return."
+        child_digest, transferred = receiver.recv()
+        process.join(timeout=30)
+        assert process.exitcode == 0
+        assert child_digest == original == admission._model(transferred)
+        assert transferred.build.parts[0] is transferred.scene.units[0].bricks[0]
+        capability = admission.admit(archive, 1, transferred, options)
+        trial = archive.reserve(1, admission=capability)
+        assert archive.counts() == {"running": 1}
+        archive.finish(trial, error="Transfer-only regression; no dynamics.", status="interrupted")
+    finally:
+        if process.pid is not None:
+            if process.is_alive():
+                process.terminate()
+                process.join()
+            process.close()
+        sender.close()
+        receiver.close()
+        archive.db.close()
+
+
+def test_model_fingerprint_depends_on_contents_not_aliases_strides_or_unordered_layout():
+    import copy
+    from legowalkers_sim import admission
+
+    original = physical_model_fixture({})
+    structured = np.zeros(2, dtype=np.dtype([("index", np.int32), ("center", np.float64, (3,))], align=True))
+    structured["index"] = [1, 2]
+    structured["center"] = [[1, 2, 3], [4, 5, 6]]
+    original.report = {"tags": {"shaft", "frame"}, "selection": {"left": 1, "right": 2},
+                       "scalar": np.float32(.5), "frozen": frozenset(("a", "b")), "structured": structured}
+    copied = copy.deepcopy(original)
+    copied.build.parts = copy.deepcopy(copied.build.parts)
+    copied.build.parts[0].transform = np.asfortranarray(copied.build.parts[0].transform)
+    copied.report["structured"].view(np.uint8).reshape(2, -1)[:, 4:8] = 255
+    copied.report = {"structured": copied.report["structured"],
+                     "frozen": frozenset(("b", "a")), "scalar": np.float32(.5),
+                     "selection": {"right": 2, "left": 1}, "tags": set(("frame", "shaft"))}
+    assert copied.build.parts[0] is not copied.scene.units[0].bricks[0]
+    assert admission._model(original) == admission._model(copied)
+
+
+@pytest.mark.parametrize("change", ["mass", "vertex", "dtype", "shape", "enum"])
+def test_real_model_mutations_remain_ineligible_after_preflight(tmp_path, monkeypatch, change):
+    from dataclasses import replace
+    from lego_technic_sim.physics.connection_ports import PortType
+    from legowalkers_sim import admission
+
+    archive, _, checked, options, _ = checked_motion_admission(
+        tmp_path, monkeypatch, model_factory=physical_model_fixture)
+    try:
+        part = checked.build.parts[0]
+        if change == "mass":
+            checked.scene.units[0].mass += .1
+        elif change == "vertex":
+            part.triangles[0].v0[0] += .1
+        elif change == "dtype":
+            part.transform = part.transform.astype(np.float32)
+        elif change == "shape":
+            part.transform = part.transform.reshape(2, 8)
+        else:
+            part.ports[0] = replace(part.ports[0], port_type=PortType.ROUND_HOLE)
+        with pytest.raises(AdapterError, match="Checked model .* changed"):
+            admission.admit(archive, 1, checked, options)
+        assert archive.counts() == {}
+    finally:
+        archive.db.close()
+
+
+@pytest.mark.parametrize("unsupported", ["unknown", "cycle", "object-array"])
+def test_model_fingerprint_rejects_unsupported_or_cyclic_physical_state(unsupported):
+    from legowalkers_sim import admission
+
+    checked = physical_model_fixture({})
+    if unsupported == "object-array":
+        checked.scene.gravity = np.array([object()], dtype=object)
+    else:
+        checked.build.parts[0].ports.append(object() if unsupported == "unknown" else checked.scene)
+    with pytest.raises(AdapterError, match="Unsupported admission model|Cyclic admission model|Object-containing"):
+        admission._model(checked)
+
+
+@pytest.mark.parametrize("change", ["checked-model", "options", "candidate", "library", "screening-record", "protocol"])
+def test_checked_admission_rejects_stale_evidence_without_spending_trials(tmp_path, monkeypatch, change):
+    from dataclasses import replace
+    from legowalkers_sim import admission
+
+    archive, candidate, checked, options, capability = checked_motion_admission(tmp_path, monkeypatch)
+    try:
+        if change == "checked-model":
+            checked.report["changed-after-check"] = True
+        elif change == "options":
+            options = replace(options, friction=2)
+        elif change == "candidate":
+            with (candidate / "program.json").open("a") as stream:
+                stream.write("\n")
+        elif change == "library":
+            library = Path(capability.independent.exact.library)
+            part = next((library / "parts").iterdir())
+            part.write_text("0 Changed library content\n")
+        elif change == "screening-record":
+            with closing(sqlite3.connect(capability.independent.exact.database)) as db, db:
+                db.execute("UPDATE assemblies SET report=?", ('{"status":"ready-for-dynamics"}',))
+        else:
+            from legowalkers_sim.evolution import canonical, identity
+            changed = {**archive.protocol(), "changed-protocol": True}
+            with archive.db:
+                archive.db.execute("INSERT INTO protocols VALUES(?,?)", (identity(changed), canonical(changed)))
+                archive.db.execute("UPDATE run SET protocol=?", (identity(changed),))
+        with pytest.raises(AdapterError, match="changed|after independent|another construction"):
+            if change in ("checked-model", "options"):
+                admission.admit(archive, 1, checked, options)
+            else:
+                admission.require_admission(archive, 1, capability)
+        assert archive.counts() == {}
+        assert not archive.db.execute("SELECT 1 FROM sqlite_master WHERE name='simulation_attempts'").fetchone()
+    finally:
+        archive.db.close()
+
+
+def test_ready_status_cannot_stand_in_for_owned_exact_load_evidence(tmp_path, monkeypatch):
+    from legowalkers_sim import admission
+
+    source, _ = native_fixture(tmp_path)
+    candidate = source / "candidate-0"
+    with pytest.raises(AdapterError, match="concrete exact load-only evidence"):
+        admission._remember_exact(candidate, tmp_path, {"loadModel": True},
+                                  tmp_path / "nonexistent.sqlite3", "forged",
+                                  {"status": "ready-for-dynamics"}, "forged")
+
+
+def test_admission_binds_payload_content_without_treating_profile_paths_as_physics(tmp_path, monkeypatch):
+    from dataclasses import asdict, replace
+    from legowalkers_sim import admission
+    from legowalkers_sim.evolution import canonical, identity
+    from legowalkers_sim.payload import load_profile
+
+    archive, candidate, _, options, _ = checked_motion_admission(tmp_path, monkeypatch)
+    try:
+        frozen = {**archive.protocol(), "evaluation": asdict(options)}
+        with archive.db:
+            archive.db.execute("INSERT INTO protocols VALUES(?,?)", (identity(frozen), canonical(frozen)))
+            archive.db.execute("UPDATE run SET protocol=?", (identity(frozen),))
+        profile = tmp_path / "selected-profile.json"
+        content = load_profile()
+        write_json(profile, content)
+        options = replace(options, payload_profile=str(profile))
+        checked, _ = native_episode.prepare_native_candidate(candidate / "manifest.json", tmp_path, options)
+        capability = admission.admit(archive, 1, checked, options)
+        admission.require_admission(archive, 1, capability)
+        content["components"]["8881"]["massKg"] += .001
+        write_json(profile, content)
+        checked, _ = native_episode.prepare_native_candidate(candidate / "manifest.json", tmp_path, options)
+        with pytest.raises(AdapterError, match="payload content differs"):
+            admission.admit(archive, 1, checked, options)
+        assert archive.counts() == {}
+    finally:
+        archive.db.close()
+
+
+def test_admission_checks_close_read_only_evidence_connections_on_success_and_rejection(tmp_path, monkeypatch):
+    from legowalkers_sim import admission
+
+    archive, _, _, _, capability = checked_motion_admission(tmp_path, monkeypatch)
+    connect = sqlite3.connect
+    connections = []
+
+    def tracked_connection(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(admission.sqlite3, "connect", tracked_connection)
+    try:
+        admission.require_admission(archive, 1, capability)
+        changed = connect(capability.independent.exact.database)
+        try:
+            with changed:
+                changed.execute("UPDATE assemblies SET report=?", ('{"status":"ready-for-dynamics"}',))
+        finally:
+            changed.close()
+        with pytest.raises(AdapterError, match="evidence changed"):
+            admission.require_admission(archive, 1, capability)
+        assert connections
+        for connection in connections:
+            with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                connection.execute("SELECT 1")
+    finally:
+        archive.db.close()
+
+
+def test_archive_reservation_requires_owned_admission_without_changing_trial_accounting(tmp_path, monkeypatch):
+    import copy
+
+    archive, _, _, _, capability = checked_motion_admission(tmp_path, monkeypatch)
+    try:
+        for value in (None, {"status": "ready"}, copy.copy(capability)):
+            with pytest.raises(AdapterError, match="checked admission capability"):
+                archive.reserve(1, admission=value)
+            assert archive.counts() == {}
+        trial = archive.reserve(1, admission=capability)
+        assert archive.counts() == {"running": 1}
+        with pytest.raises(sqlite3.IntegrityError):
+            archive.reserve(1, admission=capability)
+        assert archive.counts() == {"running": 1}
+        archive.finish(trial, error="Test ends without simulation.", status="interrupted")
+        archive.restart_trial(trial, 1)
+        assert archive.counts() == {"running": 1}
+    finally:
+        archive.db.close()
+
+
+def test_archive_attempt_reservation_and_promotion_retain_checked_admission(tmp_path, monkeypatch):
+    from legowalkers_sim.evolution import now
+
+    archive, candidate, _, _, capability = checked_motion_admission(tmp_path, monkeypatch, replacement=True)
+    try:
+        with archive.db:
+            round_id = archive.db.execute(
+                "INSERT INTO simulation_gate_rounds(full_budget,attempt_limit,created) VALUES(3,3,?)",
+                (now(),)).lastrowid
+        with pytest.raises(AdapterError, match="checked admission capability"):
+            archive.start_attempt(1, round_id)
+        assert archive.db.execute("SELECT COUNT(*) FROM simulation_attempts").fetchone()[0] == 0
+        attempt = archive.start_attempt(1, round_id, admission=capability)
+        assert archive.counts() == {}
+        original = (candidate / "program.json").read_bytes()
+        (candidate / "program.json").write_bytes(original + b"\n")
+        with pytest.raises(AdapterError, match="changed"):
+            archive.reserve(1, attempt=attempt, admission=capability)
+        assert archive.counts() == {}
+        (candidate / "program.json").write_bytes(original)
+        trial = archive.reserve(1, attempt=attempt, admission=capability)
+        assert archive.counts() == {"running": 1}
+        row = archive.db.execute("SELECT trial,status FROM simulation_attempts WHERE id=?", (attempt,)).fetchone()
+        assert tuple(row) == (trial, "promoted")
     finally:
         archive.db.close()
 

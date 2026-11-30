@@ -22,7 +22,7 @@ from legowalkers_sim.observations import reuse_observations
 from legowalkers_sim.proposal_forest import campaign_nodes, campaign_snapshot, diagram, layout
 from legowalkers_sim.upgrades import prepare
 from test_evolution import result
-from test_native_episode import native_fixture
+from test_native_episode import native_fixture, historical_native_protocol
 from test_observations import measured_compatibility, physics_protocol
 
 
@@ -32,7 +32,7 @@ def setup(tmp_path, monkeypatch):
     base = physics_protocol()
     original = tmp_path / "legacy"
     archive = Archive(original)
-    archive.initialize(native_protocol(copy.deepcopy(base), source, discover=True), 3, 42, False)
+    archive.initialize(historical_native_protocol(copy.deepcopy(base), source, discover=True), 3, 42, False)
     stage_native(archive, source)
     birth = archive.db.execute("SELECT id FROM births").fetchone()[0]
     measured = result(qualified=True)
@@ -54,7 +54,7 @@ def setup(tmp_path, monkeypatch):
         return value
 
     def describe(seeds):
-        return native_protocol(copy.deepcopy(target), seeds, discover=True)
+        return historical_native_protocol(copy.deepcopy(target), seeds, discover=True)
 
     def build(path, seeds, selected, allowance):
         value = dashboard.EpisodeController(path, selected, ["test-worker"], initial_budget=allowance)
@@ -418,7 +418,7 @@ def test_simulator_revision_change_excludes_old_measurements_before_loading_mani
     def forbidden(*args):
         pytest.fail("A different simulator revision cannot reuse a historical measurement.")
 
-    monkeypatch.setattr(campaign, "load_manifest", forbidden)
+    monkeypatch.setattr(observations, "load_manifest", forbidden)
     assert campaign.observation_sources([setup.original], target) == []
     assert setup.launched == []
 
@@ -443,23 +443,22 @@ def test_qualified_walkers_survive_version_updates_without_counting_reuse_twice(
 
 
 def test_population_upgrade_uses_the_frozen_target_not_the_development_tree(setup, monkeypatch):
-    from legowalkers_sim import campaign as campaigns
     from legowalkers_sim.upgrades import _population_seeds
 
     campaign = setup.create()
     campaign.ensure_latest()
     latest = campaign.directory
-    original = campaigns.reusable
+    original = observations.historically_comparable
     checked = []
 
-    def reusable(source, target, *, designs=None, target_source=None):
+    def comparable(source, target, *, designs=None, target_source=None):
         assert target_source == latest
         checked.append(source)
         return original(source, target, designs=designs, target_source=target_source)
 
-    monkeypatch.setattr(campaigns, "reusable", reusable)
+    monkeypatch.setattr(observations, "historically_comparable", comparable)
     rows = _population_seeds([version["archive"] for version in campaign.state["versions"]])
-    assert rows and checked == [setup.original]
+    assert rows and checked == [latest, setup.original]
     assert setup.launched == []
 
 
@@ -568,7 +567,7 @@ def test_population_backfills_compatible_history_without_repeating_trials(setup,
     scaffold = setup.create()
     directory = setup.original.parent / "legacy-population"
     source = setup.original / "native-input"
-    original = copy.deepcopy(native_protocol(setup.base, source, discover=True))
+    original = historical_native_protocol(setup.base, source, discover=True)
     del original["nativeDiscovery"]["population"]
     original["nativeDiscovery"]["version"] = "native-discovery-v5"
     archive = Archive(directory)
@@ -823,7 +822,7 @@ def test_update_does_not_switch_if_idle_renderer_cannot_be_stopped(setup, monkey
 def test_imported_branches_keep_all_authorization_and_latest_measured_representative(setup):
     branch, seeds = prepare(setup.original)
     archive = Archive(branch)
-    archive.initialize(native_protocol(copy.deepcopy(setup.base), seeds, discover=True), 4, 42, False)
+    archive.initialize(historical_native_protocol(copy.deepcopy(setup.base), seeds, discover=True), 4, 42, False)
     stage_native(archive, seeds)
     birth = archive.db.execute("SELECT id FROM births").fetchone()[0]
     measured = result(qualified=True)

@@ -461,11 +461,11 @@ def test_native_dashboard_stages_without_physics_and_authorizes_only_the_prepare
 @pytest.mark.parametrize("workers", [2, 4])
 def test_native_parallel_status_lists_individual_trials_under_one_episode(tmp_path, monkeypatch, workers):
     from legowalkers_sim import native_episode
-    from test_native_episode import native_fixture
+    from test_native_episode import native_fixture, historical_native_protocol
 
     source, manifest = native_fixture(tmp_path)
-    native = native_episode.native_protocol(protocol(), source, discover=True, simulation_workers=workers,
-                                           screening_workers=2)
+    native = historical_native_protocol(protocol(), source, discover=True, simulation_workers=workers,
+                                         screening_workers=2)
     monkeypatch.setattr("legowalkers_sim.dashboard.subprocess.Popen",
                         lambda *args, **kwargs: SimpleNamespace(pid=123456, poll=lambda: None))
     controller = EpisodeController(tmp_path / "parallel-status", native, ["test-worker"], episode_trials=4)

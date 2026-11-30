@@ -13,7 +13,7 @@ from legowalkers_sim.bridge import AdapterError, load_manifest
 from legowalkers_sim.evaluation import EvaluationOptions
 from legowalkers_sim.evolution import Archive, Generator, ROOT, identity
 from test_evolution import protocol, result
-from test_native_episode import native_fixture
+from test_native_episode import native_fixture, seal_fixture_preflight
 
 
 class Proposals:
@@ -137,6 +137,8 @@ def mock_constructor(tmp_path, monkeypatch, base):
 
 def setup_discovery(tmp_path, monkeypatch, budget=3, rejected_checks=False, screening_workers=1, replacement=False,
                     second_founder=False):
+    from legowalkers_sim import admission
+    monkeypatch.setattr(admission, "_seal_preflight", seal_fixture_preflight)
     source, data = native_fixture(tmp_path)
     if second_founder:
         other = source / "candidate-1"
@@ -187,13 +189,30 @@ def setup_discovery(tmp_path, monkeypatch, budget=3, rejected_checks=False, scre
     return source, data, archive, calls
 
 
+def admit_fixture_candidate(archive, birth):
+    from legowalkers_sim import admission, motion_carry
+
+    options = EvaluationOptions(**archive.protocol().get("evaluation", {}))
+    pending = archive.db.execute(
+        "SELECT c.*,b.design FROM native_candidates c JOIN births b ON b.id=c.birth WHERE c.birth=?",
+        (birth,)).fetchone()
+    current = motion_carry.ensure_pending(archive, pending, Proposals(), archive.directory.parent)
+    manifest = archive.directory / current["batch"] / current["directory"] / "manifest.json"
+    checked, _ = native_episode.prepare_native_candidate(manifest, archive.directory.parent, options)
+    return admission.admit(archive, birth, checked, options)
+
+
+def reserve_fixture_candidate(archive, birth):
+    return archive.reserve(birth, admission=admit_fixture_candidate(archive, birth))
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 def test_discovery_generates_bounded_replacements_and_pauses_without_spending_full_allowance(tmp_path, monkeypatch, workers):
     from test_simulation_gate import rejected_or_complete
 
     source, data, archive, _ = setup_discovery(tmp_path, monkeypatch, budget=4, replacement=True)
     native_episode.stage_native(archive, source)
-    archive.finish(archive.reserve(1), result(qualified=True))
+    archive.finish(reserve_fixture_candidate(archive, 1), result(qualified=True))
     monkeypatch.setattr(native_episode, "check", lambda path, library: SimpleNamespace(
         manifest=load_manifest(path), report={}, reject=True))
     monkeypatch.setattr(native_episode, "evaluate", rejected_or_complete)
@@ -333,11 +352,13 @@ def test_native_retry_still_requires_construction_and_does_not_replay_proposals(
     try:
         native_episode.stage_native(archive, source)
         birth = archive.db.execute("SELECT id FROM births").fetchone()[0]
-        archive.reserve(birth)
+        reserve_fixture_candidate(archive, birth)
+        construction = archive.db.execute("SELECT batch FROM motion_candidates WHERE birth=?", (birth,)).fetchone()
+        (archive.directory / construction["batch"] / "motion-carry-forward.json").write_text("{}")
         archive.db.execute("""INSERT INTO native_proposals(parent,seed,attempt,after_trial,status,created)
                               VALUES (?,42,0,0,'running','unit-test')""", (birth,))
         archive.db.commit()
-        with pytest.raises(AdapterError, match="requires current motion-first construction"):
+        with pytest.raises(AdapterError, match="changed after its immutable birth"):
             discovery.search_discovery(archive, Proposals(), source, tmp_path, EvaluationOptions())
         assert not calls and archive.counts() == {"interrupted": 1}
         assert archive.db.execute("SELECT status FROM native_proposals").fetchone()[0] == "interrupted"

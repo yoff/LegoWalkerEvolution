@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 
-from legowalkers_sim import discovery, pipeline, screening, user_pool
+from legowalkers_sim import admission, discovery, native_episode, pipeline, screening, user_pool
 from legowalkers_sim import workbench as module
 from legowalkers_sim.bridge import AdapterError, write_json
 from legowalkers_sim.evolution import Archive, Generator, ROOT
@@ -20,8 +20,8 @@ from legowalkers_sim.native_episode import native_protocol, stage_native
 from legowalkers_sim.workbench import Workbench
 from legowalkers_sim.dashboard import DashboardHandler
 from test_evolution import protocol, result
-from test_native_discovery import Proposals
-from test_native_episode import native_fixture
+from test_native_discovery import Proposals, mock_constructor, reserve_fixture_candidate
+from test_native_episode import native_fixture, seal_fixture_preflight
 
 
 class Manual(Proposals):
@@ -42,13 +42,27 @@ def environment(tmp_path, monkeypatch, request):
     archive = Archive(tmp_path / "archive")
     seed = next(seed for seed in range(100) if random.Random(
         f'{user_pool.POLICY["version"]}:{seed}:0').random() < .2)
-    definition = native_protocol(protocol(), source, discover=True)
+    base = protocol()
+    current_construction = getattr(request, "param", False)
+    if current_construction:
+        mock_constructor(tmp_path, monkeypatch, base)
+    definition = native_protocol(base, source, discover=True)
     definition["nativeDiscovery"] = dict(definition["nativeDiscovery"])
-    if not getattr(request, "param", False):
+    if not current_construction:
         definition["nativeDiscovery"].pop("motionCarryForward")
     archive.initialize(definition, 4, seed, False)
     stage_native(archive, source)
-    archive.finish(archive.reserve(1), result(qualified=True))
+    if current_construction:
+        from legowalkers_sim.bridge import load_manifest
+        with monkeypatch.context() as validation:
+            validation.setattr(admission, "_seal_preflight", seal_fixture_preflight)
+            validation.setattr(native_episode, "check",
+                               lambda path, library: SimpleNamespace(manifest=load_manifest(path), report={}))
+            validation.setattr(native_episode, "mass_layout_gate", lambda *args: {"gate": {"outcome": "pass"}})
+            trial = reserve_fixture_candidate(archive, 1)
+    else:
+        trial = archive.reserve(1)
+    archive.finish(trial, result(qualified=True))
     campaign = tmp_path / "campaign"
     write_json(archive.directory / "campaign-version.json", {"campaign": str(campaign), "version": "v0001"})
     store = Workbench(campaign / "user-workbench")

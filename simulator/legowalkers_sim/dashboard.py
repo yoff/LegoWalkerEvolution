@@ -27,7 +27,8 @@ from .parallel import worker_count
 from .payload import load_profile
 from .rendering import RenderController
 from .pinned import verify_snapshot
-from .campaign import CampaignController, definition, require_active, version_html
+from .archive_read import definition
+from .campaign import CampaignController, require_active, version_html
 from .pipeline import ensure_schema as ensure_pipeline, snapshot as pipeline_snapshot
 from .screening_reports import birth_page
 from .previews import PreviewController
@@ -573,7 +574,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         return store, Generator(dotnet, dll), active
 
     def workbench_sources(self):
-        from .campaign import database
+        from .archive_read import database
         controller = self.server.controller
         versions = (list(reversed(controller.state["versions"])) if isinstance(controller, CampaignController)
                     else [{"id": controller.directory.name, "archive": str(controller.directory)}])
@@ -939,7 +940,7 @@ def main(argv=None):
                                        reuse_archives=args.reuse_archive, simulation_workers=args.simulation_workers,
                                        screening_workers=args.screening_workers, defer_construction=args.defer_construction)
         if args.compatible_archive:
-            from .campaign import observation_sources
+            from .observations import observation_sources
             compatible = observation_sources(args.compatible_archive, protocol, target=args.output)
             if compatible:
                 protocol["reuseArchives"] = compatible

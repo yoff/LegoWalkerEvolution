@@ -76,8 +76,8 @@ POLICY = {
     "construction": {"version": "technic-construction-v11",
                      "motionFirstBuilder": {
                          "version": "sampled-motion-ground-reservation-v3",
-                         "theoryVersion": "walker-construction-theory-v37",
-                         "packagingVersion": "packaging-realization-v29",
+                         "theoryVersion": MOTION_CARRY_POLICY["theoryVersion"],
+                         "packagingVersion": MOTION_CARRY_POLICY["packagingVersion"],
                          "scaffold": "Search backbone relocations and stock reconnections to retained walking sockets; original chassis remains an alternative.",
                          "balance": "Prefer combined normalized COM centering and compact horizontal hardware mass distribution for motor roots/facings and joint payload layouts before support routing; not dynamic qualification.",
                          "motorPlacement": "Rank inherited and same signed-rate shaft/facing layouts together using their best bounded drive-compatible motor placement before scaffold search; preserve reference gait and electrical control and require all later gates.",

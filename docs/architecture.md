@@ -244,6 +244,12 @@ callers cannot replace its realization by record copy-update or deserialize JSON
 directly into a witness. Public serialized property names remain unchanged.
 A construction witness still owes independent admission and measured dynamics.
 
+Python theory/packaging version expectations have one metadata owner,
+`motion_carry.POLICY`; discovery derives its declarations from that owner.
+Protocol preparation still compares both expectations against the compiled F#
+policy and refuses a stale compiler before freezing runtime. This is a checked
+language boundary, not permission to relabel an old binary or historical result.
+
 ### Pipeline projection: lifecycle, activity and geometry authority
 
 The pipeline owns one typed projection for candidate lifecycle, reported worker
@@ -301,9 +307,9 @@ validated Python value. The remaining work is tracked by architectural boundary:
    finite-domain rejection, exact witness rejection and verified external
    obligations; checkpoint truth remains a trusted input.
 4. **Identities, scopes and units (started):** learned conflicts are scope-bound
-   and scientific identities are namespaced. Body/part/choice/protocol IDs, units
-   and coordinate spaces still need distinct types; duplicated policy-version
-   authorities also remain to be removed.
+   and scientific identities are namespaced. Python construction-version metadata
+   has one owner and a checked compiled boundary. Body/part/choice/protocol IDs,
+   units and coordinate spaces still need distinct types.
 5. **Trial state and ownership (started):** typed outcomes, ownership claims and
    SQLite constraints centralize reservation, promotion, interruption, retry and
    completion. Remaining integer compatibility APIs and nontransactional

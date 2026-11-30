@@ -49,7 +49,7 @@ type ConstructionJointPlan =
     | JointInconclusive of reason: string
 
 type ConstructionJointPlanner = {
-    Solve: ConstructionProof -> ConstructionNogood list -> ConstructionJointProblem -> ConstructionJointPlan
+    Solve: ConstructionProof -> ConstructionScopedConflict list -> ConstructionJointProblem -> ConstructionJointPlan
     Report: ConstructionJointProblem -> ConstructionJointPlan -> unit
 }
 
@@ -156,8 +156,7 @@ type Z3ConstructionSolver(executable: string, scope: string) =
     member _.Check(state: ConstructionSearchState, proof: ConstructionProof) =
         if state.Scope<>scope || proof.Scope<>scope then
             invalidArg "constraint-solver" "Solver facts cannot cross construction request/oracle scopes."
-        let exact = state.Nogoods |> List.filter (fun nogood -> nogood.Feedback.Exact && nogood.Feedback.Scope=scope)
-                    |> List.map _.Bindings
+        let exact = ConstructionSearch.knowledge state |> _.Conflicts |> ConstructionSearch.conflictBindings scope
         let extends previous current =
             List.length previous<=List.length current && List.take (List.length previous) current=previous
         if not(extends registeredDomains state.Domains) || not(extends registeredClauses exact) then
@@ -188,10 +187,11 @@ type Z3ConstructionSolver(executable: string, scope: string) =
         | "unknown" -> Inconclusive(query "(get-info :reason-unknown)")
         | response -> invalidOp $"Unexpected constraint solver response: {response}"
 
-    member _.Plan(proof: ConstructionProof, nogoods: ConstructionNogood list, problem: ConstructionJointProblem) =
+    member _.Plan(proof: ConstructionProof, conflicts: ConstructionScopedConflict list, problem: ConstructionJointProblem) =
         ConstructionSearch.validate proof |> ignore
         if proof.Scope<>scope || problem.Scope<>scope then
             invalidArg "joint-support-plan" "Joint support facts cannot cross construction scopes."
+        let clauses = ConstructionSearch.conflictBindings scope conflicts
         let goals = problem.Requirements |> List.map _.Goal |> Set.ofList
         let sockets = problem.Sockets |> List.map (fun socket -> socket.Id,socket) |> Map.ofList
         let available =
@@ -256,11 +256,10 @@ type Z3ConstructionSolver(executable: string, scope: string) =
                 for goal,choice,_ in problem.Rejections do
                     if not(available.Contains(goal,choice)) then invalidArg "joint-support-plan" "A rejected route is not in the joint domain."
                     write ("(assert (not "+declare(goal,choice)+"))")
-                for nogood in nogoods do
-                    if nogood.Feedback.Exact && nogood.Feedback.Scope=scope
-                       && (nogood.Bindings |> List.forall (fun ((goal,choice) as binding) ->
-                            if goals.Contains goal then available.Contains binding else Map.tryFind goal fixedValues=Some choice)) then
-                        write ("(assert (not "+conjunction nogood.Bindings+"))")
+                for bindings in clauses do
+                    if bindings |> List.forall (fun ((goal,choice) as binding) ->
+                            if goals.Contains goal then available.Contains binding else Map.tryFind goal fixedValues=Some choice) then
+                        write ("(assert (not "+conjunction bindings+"))")
                 let assumptions = (needed |> List.map snd) @ (fixedBindings @ selected |> List.map declare)
                 let check extra =
                     let names = assumptions @ (extra |> List.map declare) |> String.concat " "

@@ -154,6 +154,16 @@ validator creates a domain value. Runtime identity equality, numerical checks,
 database transactions and independent simulator gates remain necessary; types
 do not establish those facts by themselves.
 
+| Boundary owner | Local contract | Not established |
+| --- | --- | --- |
+| `ConstructionSearch` | Validate checkpoint scope; separate repair advice from learned pruning capabilities. | Truth of supplied checkpoint evidence. |
+| `ConstructionConstraints` | Consume scope-matched learned conflicts in finite-domain solving. | Continuous geometry or external admission. |
+| `WalkerPackaging` | Only owning build/repair validators construct a read-only construction witness. | Independent reconstruction or walking fitness. |
+| `Archive` / `trial_accounting.py` | Bind reservations, ownership and legal transitions transactionally. | Atomicity with filesystem publication. |
+| `qualification.py` | Derive one decision from measured evidence and frozen rejection policy. | Truth or provenance of supplied measurements. |
+| `scientific_identity.py` | Bind scientific conditions and verify the declared frozen source closure. | Transitive source identity of runtime packages. |
+| `pipeline.py` / dashboard | Project lifecycle, activities and geometry provenance without altering accounting. | Admission or qualification from a render. |
+
 ### First milestone: protected motion/realization and motor-layout ranking
 
 `ScreenedMotion`, `RealizedMotion` and `RealizedWalker` have private record
@@ -196,6 +206,26 @@ archive remains a DTO boundary with defensive readers. Frozen protocols name and
 fingerprint the qualification policy; observation reuse requires that fingerprint
 and still rejects changes to physics or qualification conditions. Legacy
 protocols retain their original compatibility rules.
+
+### Typed construction knowledge and owned witnesses
+
+Checkpoint records remain editable interchange data. `ConstructionSearch.knowledge`
+validates their scope, evidence references and binding shape before exposing
+separate repair hints and opaque `ConstructionScopedConflict` values. Repair hints
+have no `Exact` flag and cannot be passed as learned conflicts to the solver.
+Search and solver consumption check the owning request/oracle scope. Construction
+memoization includes the learned clauses as well as repair advice.
+
+This boundary validates provenance shape, not the physical truth or causal
+sufficiency of supplied checkpoint claims. Exact local witness rejection,
+finite-domain rejection and verified external admission are not yet separate
+end-to-end proof types.
+
+`WalkerPackagingConstruction` has a private representation and seven public
+read-only properties. Existing build/repair validators alone create or update it;
+callers cannot replace its realization by record copy-update or deserialize JSON
+directly into a witness. Public serialized property names remain unchanged.
+A construction witness still owes independent admission and measured dynamics.
 
 ### Pipeline projection: lifecycle, activity and geometry authority
 
@@ -245,15 +275,17 @@ validated Python value. The remaining work is tracked by architectural boundary:
 1. **Ranked and bounded domains (started):** extend finalized domains beyond motor
    layouts; represent truncation and reserved diversity explicitly, and enforce
    ranking after domain merges and bounded selection.
-2. **Opaque validated values (started):** motion and realization are protected;
-   extend ownership to construction witnesses, admitted candidates and completed
+2. **Opaque validated values (started):** motion, realization and construction
+   witnesses are protected; extend ownership to admitted candidates and completed
    observations without hiding editable input data.
-3. **Evidence distinctions (pending):** replace interchangeable flags/records with
-   scheduling advice, scoped finite-domain conflicts, exact witness rejections
-   and verified external obligations. Only suitable evidence may prune or certify.
-4. **Identities, scopes and units (pending):** distinguish body/part/choice/protocol
-   IDs, units and coordinate spaces; validate runtime provenance bindings at the
-   owning boundary and remove duplicated policy-version authorities.
+3. **Evidence distinctions (started):** repair advice and opaque scoped learned
+   conflicts are separate before search/solver consumption. Continue separating
+   finite-domain rejection, exact witness rejection and verified external
+   obligations; checkpoint truth remains a trusted input.
+4. **Identities, scopes and units (started):** learned conflicts are scope-bound
+   and scientific identities are namespaced. Body/part/choice/protocol IDs, units
+   and coordinate spaces still need distinct types; duplicated policy-version
+   authorities also remain to be removed.
 5. **Trial state and ownership (started):** typed outcomes, ownership claims and
    SQLite constraints centralize reservation, promotion, interruption, retry and
    completion. Remaining integer compatibility APIs and nontransactional

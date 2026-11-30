@@ -606,15 +606,17 @@ module WalkerConstructionTheory =
             let kinds = proof.Goals |> List.map (fun goal -> goal.Id,goal.Kind) |> Map.ofList
             identity (proof.Steps |> List.filter (fun step ->
                 not(List.contains kinds[step.Goal] ["axle-stock";"mount-and-bearing";"rigid-port-bonds";"rigid-path-to-frame"])))
-        let expand (proof: ConstructionProof) (nogoods: ConstructionNogood list) =
+        let expand (proof: ConstructionProof) (knowledge: ConstructionKnowledge) =
             if proof.Scope<>expectedScope then invalidArg "checkpoint" "Construction request/oracle scope changed."
+            if knowledge.Scope<>expectedScope then invalidArg "knowledge" "Construction feedback scope changed."
             let selectedDrive = proof.Steps |> List.tryFind (fun s -> s.Goal="drive")
             if selectedDrive.IsNone && proof.Goals<>rootGoals then
                 invalidArg "checkpoint" "Construction obligations differ from the frozen theory."
             ConstructionSearch.validate proof |> ignore
-            let feedback = nogoods |> List.map _.Feedback |> List.filter (fun f ->
+            let conflicts = ConstructionSearch.conflictBindings expectedScope knowledge.Conflicts
+            let feedback = knowledge.RepairHints |> List.filter (fun f ->
                 List.contains f.Reason ["rigid-body-partition";"joint-port-engagement";"initial-self-interference";"motion-clearance"])
-            let cacheKey = identity (ConstructionSearch.nodeId proof,feedback)
+            let cacheKey = identity (ConstructionSearch.nodeId proof,feedback,conflicts)
             match memo.TryGetValue cacheKey with
             | true,result -> result
             | _ ->
@@ -716,11 +718,8 @@ module WalkerConstructionTheory =
                                      let fixedValues = Map.ofList fixedBindings
                                      let choices = problem.Requirements |> List.collect (fun requirement ->
                                          requirement.Choices |> List.map (fun choice -> requirement.Goal,choice.Key)) |> Set.ofList
-                                     let facts = nogoods |> List.filter (fun nogood ->
-                                         nogood.Feedback.Exact && nogood.Feedback.Scope=expectedScope
-                                         && (nogood.Bindings |> List.forall (fun ((goal,value) as binding) ->
-                                             if goals.Contains goal then choices.Contains binding else Map.tryFind goal fixedValues=Some value)))
-                                                 |> List.map _.Bindings
+                                     let facts = conflicts |> List.filter (List.forall (fun ((goal,value) as binding) ->
+                                         if goals.Contains goal then choices.Contains binding else Map.tryFind goal fixedValues=Some value))
                                      let key = identity(problem.Id,fixedBindings,facts)
                                      let cached =
                                          match jointPlans.TryGetValue key with
@@ -733,7 +732,7 @@ module WalkerConstructionTheory =
                                          match cached with
                                          | Some result -> result
                                          | None ->
-                                             let result = planner.Solve proof nogoods problem
+                                             let result = planner.Solve proof knowledge.Conflicts problem
                                              planner.Report problem result
                                              jointPlans[key] <- selected,result
                                              result
@@ -879,8 +878,10 @@ module WalkerConstructionTheory =
                         | Error expansion -> expansion
                 memo.Add(cacheKey,result)
                 result
-        fun proof nogoods ->
-            let outcome = expand proof nogoods
+        fun proof (knowledge: ConstructionKnowledge) ->
+            if knowledge.Scope<>expectedScope then invalidArg "knowledge" "Construction feedback scope changed."
+            let conflicts = ConstructionSearch.conflictBindings expectedScope knowledge.Conflicts
+            let outcome = expand proof knowledge
             match outcome with
             | BlockedBy(gate,bindings) ->
                 let kinds = proof.Goals |> List.map (fun goal -> goal.Id,goal.Kind) |> Map.ofList
@@ -911,7 +912,7 @@ module WalkerConstructionTheory =
                                 try
                                     try
                                         counterfactualToken.ThrowIfCancellationRequested()
-                                        Some(match expand {proof with Steps=steps} nogoods with
+                                        Some(match expand {proof with Steps=steps} knowledge with
                                              | BlockedBy(other,_) -> other.Code="bounded-support-domain-empty"
                                              | _ -> false)
                                     with
@@ -926,8 +927,7 @@ module WalkerConstructionTheory =
                     let retained = reduced |> List.map fst |> Set.ofList
                     let domains = domains |> List.filter (fun (goal,_) -> retained.Contains goal)
                     let clauses =
-                        reduced::(nogoods |> List.filter (fun nogood ->
-                            nogood.Feedback.Exact && nogood.Feedback.Scope=proof.Scope) |> List.map _.Bindings)
+                        reduced::conflicts
                     let covered,checks = ConstructionSearch.minimizeCoveredConflict 256 reduced domains clauses
                     BlockedBy({gate with Diagnostics=gate.Diagnostics @ [$"covered-conflict-checks={checks}"]},covered)
             | _ -> outcome
@@ -939,9 +939,10 @@ module WalkerConstructionTheory =
         let alternatives = lazy (motorLayoutOptionsProgressObserved progress request |> RankedCandidates.mapi (fun index layout ->
             {Key=identity layout;Parts=[];Bodies=[];Cost=float index
              Value=layout;Introduces=[];Bonds=[]}))
-        let expansions = Dictionary<string,ConstructionProof -> ConstructionNogood list -> ConstructionExpansion<WalkerPackagingConstruction>>()
-        fun (proof: ConstructionProof) nogoods ->
+        let expansions = Dictionary<string,ConstructionProof -> ConstructionKnowledge -> ConstructionExpansion<WalkerPackagingConstruction>>()
+        fun (proof: ConstructionProof) (knowledge: ConstructionKnowledge) ->
             if proof.Scope<>expectedScope then invalidArg "checkpoint" "Construction request/oracle scope changed."
+            if knowledge.Scope<>expectedScope then invalidArg "knowledge" "Construction feedback scope changed."
             match resolve proof layoutGoal "same-signed-rate-motor-shaft-and-facing" alternatives.Value with
             | Error branch -> branch
             | Ok layout ->
@@ -953,7 +954,7 @@ module WalkerConstructionTheory =
                         let expand = expansionForLayout planner progress inspect expectedScope rootGoals layout
                         expansions.Add(key,expand)
                         expand
-                expand proof nogoods
+                expand proof knowledge
 
     let expansionPlannedObserved planner inspect request oracleScope =
         expansionProgressObserved None planner inspect request oracleScope

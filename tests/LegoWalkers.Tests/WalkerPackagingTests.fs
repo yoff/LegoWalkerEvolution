@@ -1,6 +1,8 @@
 namespace LegoWalkers
 
 open LegoWalkers
+open System.Text.Json
+open System.Text.Json.Serialization.Metadata
 open Xunit
 
 module WalkerPackagingTests =
@@ -477,8 +479,10 @@ module WalkerPackagingTests =
         let initial = WalkerConstructionTheory.start request "centered-motor" 512 64
         let expand = WalkerConstructionTheory.expansion request "centered-motor"
         let mutable proof = initial.Frontier.Head
+        let foreignKnowledge = ConstructionSearch.knowledge {initial with Scope="different-oracle"}
+        Assert.Throws<System.ArgumentException>(fun () -> expand proof foreignKnowledge |> ignore) |> ignore
         for expected in ["motor-layout";"frame";"walking";"targets";"drive"] do
-            match expand proof [] with
+            match expand proof (ConstructionSearch.knowledge initial) with
             | Branch(goal,choices) ->
                 Assert.Equal(expected,goal)
                 Assert.NotEmpty choices
@@ -487,7 +491,7 @@ module WalkerPackagingTests =
         let selected = proof.Steps |> List.find (fun step -> step.Goal="drive")
         let routes = WalkerConstructionTheory.motorDriveOptions request
         Assert.Contains(routes,fun route -> Export.sha256(Realization.json route.Drive)=selected.Choice)
-        match expand proof [] with
+        match expand proof (ConstructionSearch.knowledge initial) with
         | Branch("motor-mount",choices) -> Assert.NotEmpty choices
         | other -> failwith (Realization.json other)
         Assert.Contains(ConstructionSearch.openGoals proof,fun goal -> goal.Id="oracle" && goal.External)
@@ -821,7 +825,7 @@ module WalkerPackagingTests =
                         let introduced = step.Introduced |> List.map (fun id -> proof.Goals |> List.find (fun goal -> goal.Id=id))
                         ConstructionSearch.apply prefix {Step=step;Introduces=introduced}) initial.Frontier.Head
                 let choices =
-                    match expand prefix [] with
+                    match expand prefix (ConstructionSearch.knowledge initial) with
                     | Branch(_,choices) -> choices
                     | _ -> failwith "Expected an open bracket production."
                 let parts = selected.Parts |> List.map (fun id -> originalParts[id])
@@ -872,6 +876,17 @@ module WalkerPackagingTests =
         let attempts = WalkerPackaging.realize request 2
         let results = attempts |> List.choose _.Construction
         Assert.True(not results.IsEmpty,Realization.json(attempts |> List.map _.Gates))
+        let jsonOptions =
+            JsonSerializerOptions(PropertyNamingPolicy=JsonNamingPolicy.CamelCase,TypeInfoResolver=DefaultJsonTypeInfoResolver())
+        let properties =
+            jsonOptions.GetTypeInfo(typeof<WalkerPackagingConstruction>).Properties
+            |> Seq.filter (fun property -> not(isNull property.Get))
+            |> Seq.map (fun property -> property.Name) |> Set.ofSeq
+        Assert.Equal<Set<string>>(
+            set ["screened";"realized";"addedPartIds";"retainedFramePartIds";"removedPartIds";"derivation";"clearance"],properties)
+        Assert.Throws<System.NotSupportedException>(fun () ->
+            JsonSerializer.Deserialize<WalkerPackagingConstruction>("{}",jsonOptions)
+            |> ignore) |> ignore
         for result in results do
             Assert.True(result.AddedPartIds.Length>0)
             Assert.True(result.RetainedFramePartIds.Length>0)

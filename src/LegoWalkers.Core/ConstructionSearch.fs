@@ -69,6 +69,31 @@ type ConstructionNogood = {
     Focus: string list
 }
 
+// Checkpoint feedback is an editable DTO, not a pruning capability.
+type ConstructionScopedConflict = private {
+    ConflictScope: string
+    ConflictBindings: (string * string) list
+}
+with
+    member this.Scope = this.ConflictScope
+    member this.Bindings = this.ConflictBindings
+
+type ConstructionRepairHint = {
+    Reason: string
+    Parts: string list
+    Bodies: string list
+}
+
+type ConstructionKnowledge = private {
+    KnowledgeScope: string
+    RepairFeedback: ConstructionRepairHint list
+    PruningConflicts: ConstructionScopedConflict list
+}
+with
+    member this.Scope = this.KnowledgeScope
+    member this.RepairHints = this.RepairFeedback
+    member this.Conflicts = this.PruningConflicts
+
 type ConstructionSchedule = {
     FamilyKinds: string list
     StatesPerSlice: int
@@ -130,6 +155,32 @@ module ConstructionSearch =
     let private distinct items = List.length items=(Set.ofList items).Count
     let nodeId (proof: ConstructionProof) =
         Export.sha256 (Realization.json (proof.Scope,proof.Steps |> List.map (fun s -> s.Goal,s.Choice)))
+
+    let knowledge (state: ConstructionSearchState) =
+        require (nonempty state.Scope) "Construction knowledge requires a frozen search/oracle scope."
+        let conflicts =
+            state.Nogoods |> List.choose (fun nogood ->
+                let feedback = nogood.Feedback
+                require (feedback.Scope=state.Scope && nonempty feedback.EvidenceSha256 && nonempty feedback.Reason)
+                        "Checkpoint feedback requires matching scope and immutable evidence."
+                require (distinct (List.map fst nogood.Bindings)
+                         && (nogood.Bindings |> List.forall (fun (goal,choice) -> nonempty goal && nonempty choice)))
+                        "Checkpoint conflicts require distinct goals and nonempty binding identifiers."
+                let goals = nogood.Bindings |> List.map fst |> Set.ofList
+                require (distinct nogood.Targets && distinct nogood.Focus
+                         && (nogood.Targets @ nogood.Focus |> List.forall goals.Contains))
+                        "Checkpoint repair targets must name recorded bindings."
+                if feedback.Exact then
+                    Some {ConflictScope=state.Scope;ConflictBindings=nogood.Bindings}
+                else None)
+        let hints = state.Nogoods |> List.map (fun nogood ->
+            {Reason=nogood.Feedback.Reason;Parts=nogood.Feedback.Parts;Bodies=nogood.Feedback.Bodies})
+        {KnowledgeScope=state.Scope;RepairFeedback=hints;PruningConflicts=conflicts}
+
+    let conflictBindings scope (conflicts: ConstructionScopedConflict list) =
+        require (nonempty scope && conflicts |> List.forall (fun conflict -> conflict.Scope=scope))
+                "Pruning facts cannot cross construction request/oracle scopes."
+        conflicts |> List.map _.Bindings
 
     let minimizeFiniteConflict maximumChecks bindings domains rejects =
         require (maximumChecks>=0 && not(List.isEmpty bindings) && distinct (List.map fst bindings))
@@ -228,11 +279,10 @@ module ConstructionSearch =
         let next = {proof with Goals=proof.Goals @ choice.Introduces;Steps=proof.Steps @ [step]}
         validate next
 
-    let private forbidden (nogoods: ConstructionNogood list) proof =
+    let private forbidden (knowledge: ConstructionKnowledge) proof =
         let values = proof.Steps |> List.map (fun s -> s.Goal,s.Choice) |> Map.ofList
-        nogoods |> List.exists (fun n ->
-            n.Feedback.Exact && n.Feedback.Scope=proof.Scope
-            && (n.Bindings |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice)))
+        conflictBindings proof.Scope knowledge.Conflicts |> List.exists (fun bindings ->
+            bindings |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice))
 
     let create scope goals maximumStates maximumFrontier =
         require (maximumStates>=1 && maximumStates<=16384 && maximumFrontier>=1 && maximumFrontier<=1024)
@@ -364,7 +414,7 @@ module ConstructionSearch =
                       Goal=goal;Choices=choices |> List.map (fun choice -> choice.Step.Choice) |> List.distinct}
         {state with Domains=List.distinct(state.Domains @ [domain])}
 
-    let nextObservedWithConstraints check observe (expand: ConstructionProof -> ConstructionNogood list -> ConstructionExpansion<'witness>) state =
+    let nextObservedWithConstraints check observe (expand: ConstructionProof -> ConstructionKnowledge -> ConstructionExpansion<'witness>) state =
         require state.Pending.IsNone "Resolve the pending oracle verdict before continuing search."
         require (state.Status<>"oracle-accepted") "Accepted searches are terminal."
         require (state.MaximumStates>=1 && state.MaximumStates<=16384
@@ -382,6 +432,7 @@ module ConstructionSearch =
                     "Checkpoint family scheduling is invalid.")
         let mutable state = state
         let feedback = state.Nogoods
+        let mutable facts = knowledge state
         let mutable refreshed = []
         for rejected in state.Refresh do
             require (rejected.Scope=state.Scope) "Refresh proof scope differs from the search."
@@ -395,7 +446,7 @@ module ConstructionSearch =
                         not(introduced.Contains g.Id) || retained.Contains g.Id)
                     let prefix = {rejected with Steps=steps;Goals=goals}
                     state <- {state with Visited=state.Visited+1}
-                    match expand prefix feedback with
+                    match expand prefix facts with
                     | Branch(goal,choices) | GuidedBranch(goal,choices,_) | AdvisedBranch(goal,choices,_) when goal=step.Goal ->
                         state <- withDomain prefix goal choices state
                         for choice in choices |> List.sortBy (fun c -> c.Step.Cost,c.Step.Choice) do
@@ -417,7 +468,7 @@ module ConstructionSearch =
             require (proof.Scope=state.Scope) "Frontier proof scope differs from the search."
             state <- {state with Frontier=state.Frontier.Tail}
             let key = nodeId proof
-            let alreadyPruned = forbidden state.Nogoods proof || List.contains key state.SeenNodes
+            let alreadyPruned = forbidden facts proof || List.contains key state.SeenNodes
             let verdict =
                 match check with
                 | Some check when not alreadyPruned ->
@@ -445,7 +496,7 @@ module ConstructionSearch =
                 state <- {state with SeenNodes=key::state.SeenNodes;Visited=state.Visited+1}
                 state <- recordFamilyVisit proof state
                 observe state proof None
-                let expansion = expand proof state.Nogoods
+                let expansion = expand proof facts
                 observe state proof (Some expansion)
                 let recordAdvice advisory =
                     let values = proof.Steps |> List.map (fun step -> step.Goal,step.Choice) |> Map.ofList
@@ -473,6 +524,7 @@ module ConstructionSearch =
                     let nogood = {Feedback=feedback;Bindings=bindings;Targets=bindings |> List.map fst;Focus=[]}
                     state <- {state with Nogoods=(state.Nogoods @ [nogood] |> List.distinct)
                                          Rejections=state.Rejections @ [gate]}
+                    facts <- knowledge state
                 | Branch(goal,choices) | GuidedBranch(goal,choices,_) | AdvisedBranch(goal,choices,_) ->
                     state <- withDomain proof goal choices state
                     match expansion with

@@ -2,6 +2,7 @@ namespace LegoWalkers
 
 open System
 open System.Collections.Generic
+open System.Text.Json.Serialization
 
 type WalkerComponentTarget = {
     Placement: WalkerPlacement
@@ -43,15 +44,23 @@ type WalkerPackagingRequest = {
     Balance: WalkerBalanceModel option
 }
 
-type WalkerPackagingConstruction = {
-    Screened: ScreenedMotion
-    Realized: RealizedWalker
-    AddedPartIds: string list
-    RetainedFramePartIds: string list
-    RemovedPartIds: string list
-    Derivation: string list
-    Clearance: WalkerClearanceReport
+type WalkerPackagingConstruction = private {
+    [<JsonIgnore>] WitnessScreened: ScreenedMotion
+    [<JsonIgnore>] WitnessRealized: RealizedWalker
+    [<JsonIgnore>] WitnessAddedPartIds: string list
+    [<JsonIgnore>] WitnessRetainedFramePartIds: string list
+    [<JsonIgnore>] WitnessRemovedPartIds: string list
+    [<JsonIgnore>] WitnessDerivation: string list
+    [<JsonIgnore>] WitnessClearance: WalkerClearanceReport
 }
+with
+    member this.Screened = this.WitnessScreened
+    member this.Realized = this.WitnessRealized
+    member this.AddedPartIds = this.WitnessAddedPartIds
+    member this.RetainedFramePartIds = this.WitnessRetainedFramePartIds
+    member this.RemovedPartIds = this.WitnessRemovedPartIds
+    member this.Derivation = this.WitnessDerivation
+    member this.Clearance = this.WitnessClearance
 
 type WalkerPackagingAttempt = {
     Orientation: int
@@ -985,14 +994,14 @@ module WalkerPackaging =
                                     let clearance =
                                         if choose.IsSome then WalkerClearance.evaluateFrames screened frames realized.Genome 0
                                         else WalkerClearance.inspect screened realized.Genome |> snd
-                                    Ok {Screened=screened;Realized=realized
-                                        AddedPartIds=(List.ofSeq addedParts @ List.ofSeq addedPins
+                                    Ok {WitnessScreened=screened;WitnessRealized=realized
+                                        WitnessAddedPartIds=(List.ofSeq addedParts @ List.ofSeq addedPins
                                                       @ (request.Drive.Gears |> List.map snd)
                                                       @ (List.ofSeq bearingChoices |> List.map _.Placement) |> List.map _.Id)
-                                        RetainedFramePartIds=frameParts |> List.map _.Id;RemovedPartIds=Set.toList remove
-                                        Derivation=["Assembly -> RetainedGroundAnchors + TargetMounts + DriveBearings + WalkingLinks"]
+                                        WitnessRetainedFramePartIds=frameParts |> List.map _.Id;WitnessRemovedPartIds=Set.toList remove
+                                        WitnessDerivation=["Assembly -> RetainedGroundAnchors + TargetMounts + DriveBearings + WalkingLinks"]
                                                    @ List.ofSeq derivation
-                                        Clearance=clearance})
+                                        WitnessClearance=clearance})
 
     let internal replayProgressObserved progress inspect request cachedMotion routeCache spaceCache fitCache choose =
         build 1 request (Some cachedMotion) (Some routeCache) (Some spaceCache) (Some fitCache) (Some choose) inspect progress None
@@ -1047,5 +1056,5 @@ module WalkerPackaging =
                 if geometry.Outcome="reject" || not((groundConflicts request construction.Screened realized.Genome).IsEmpty) then None
                 else
                     let _,clearance = WalkerClearance.inspect construction.Screened realized.Genome
-                    Some {construction with Realized=realized;Clearance=clearance
-                                            Derivation=construction.Derivation @ [$"Feedback({feedback.Kind}) -> {choice.Motif}"]})
+                    Some {construction with WitnessRealized=realized;WitnessClearance=clearance
+                                            WitnessDerivation=construction.Derivation @ [$"Feedback({feedback.Kind}) -> {choice.Motif}"]})

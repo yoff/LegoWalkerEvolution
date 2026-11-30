@@ -1,6 +1,8 @@
 namespace LegoWalkers
 
 open System
+open System.Diagnostics
+open System.IO
 open System.Text.Json
 open Xunit
 
@@ -162,6 +164,73 @@ module ConstructionSearchTests =
         Assert.False(soft.Nogoods.Head.Feedback.Exact)
         let _,other = ConstructionSearch.next expansion soft
         Assert.True(other.IsSome)
+
+    [<Fact>]
+    let ``checkpoint feedback becomes separate repair advice and scoped pruning capabilities`` () =
+        let pending,_ = ConstructionSearch.next expansion (fixture ())
+        let soft = ConstructionSearch.reject (verdict false) pending |> ConstructionSearch.knowledge
+        let hard = ConstructionSearch.reject (verdict true) pending |> ConstructionSearch.knowledge
+        Assert.Single soft.RepairHints |> ignore
+        Assert.Empty soft.Conflicts
+        Assert.Single hard.RepairHints |> ignore
+        let conflict = Assert.Single hard.Conflicts
+        Assert.Equal(pending.Scope,conflict.Scope)
+        Assert.Equal<(string * string) list>(
+            pending.Pending.Value.Steps |> List.map (fun step -> step.Goal,step.Choice),conflict.Bindings)
+        Assert.Throws<ArgumentException>(fun () ->
+            ConstructionSearch.conflictBindings "another-oracle" hard.Conflicts |> ignore) |> ignore
+
+    [<Fact>]
+    let ``checkpoint conflicts must be validated before expansion even when advice is soft`` () =
+        let pending,_ = ConstructionSearch.next expansion (fixture ())
+        for exact in [false;true] do
+            let rejected = ConstructionSearch.reject (verdict exact) pending
+            let original = rejected.Nogoods.Head
+            let malformed =
+                [{original with Feedback={original.Feedback with Scope="another-oracle"}}
+                 {original with Feedback={original.Feedback with EvidenceSha256=""}}
+                 {original with Bindings=[]}
+                 {original with Bindings=["axle","long";"axle","short"]}
+                 {original with Targets=["unrecorded-goal"]}
+                 {original with Focus=["unrecorded-goal"]}]
+            for nogood in malformed do
+                let mutable expanded = false
+                Assert.Throws<ArgumentException>(fun () ->
+                    ConstructionSearch.next (fun _ _ -> expanded<-true;Built("unexpected",()))
+                        {rejected with Nogoods=[nogood]} |> ignore) |> ignore
+                Assert.False expanded
+
+    [<Theory>]
+    [<InlineData("let forged: ConstructionScopedConflict = { ConflictScope=\"scope\"; ConflictBindings=[\"goal\",\"choice\"] }", "FS1093")>]
+    [<InlineData("let weaken (conflict: ConstructionScopedConflict) = { conflict with ConflictBindings=[] }", "FS1093")>]
+    [<InlineData("let misuse (solver: Z3ConstructionSolver) (proof: ConstructionProof) (problem: ConstructionJointProblem) (advice: ConstructionAdvisory list) = solver.Plan(proof,advice,problem)", "FS0001")>]
+    [<InlineData("let misuse (solver: Z3ConstructionSolver) (proof: ConstructionProof) (problem: ConstructionJointProblem) (hints: ConstructionRepairHint list) = solver.Plan(proof,hints,problem)", "FS0001")>]
+    [<InlineData("let forged: WalkerPackagingConstruction = { WitnessScreened=Unchecked.defaultof<_>; WitnessRealized=Unchecked.defaultof<_>; WitnessAddedPartIds=[]; WitnessRetainedFramePartIds=[]; WitnessRemovedPartIds=[]; WitnessDerivation=[]; WitnessClearance=Unchecked.defaultof<_> }", "FS1093")>]
+    [<InlineData("let replace (witness: WalkerPackagingConstruction) (realized: RealizedWalker) = { witness with WitnessRealized=realized }", "FS1093")>]
+    let ``compiler protects construction evidence and validated witnesses`` source diagnostic =
+        let root = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__,"../.."))
+        let start = ProcessStartInfo(Path.Combine(root,".tools/dotnet/dotnet"))
+        start.WorkingDirectory <- root
+        start.ArgumentList.Add "fsi"
+        start.ArgumentList.Add "--nologo"
+        start.ArgumentList.Add "--readline-"
+        start.RedirectStandardInput <- true
+        start.RedirectStandardOutput <- true
+        start.RedirectStandardError <- true
+        start.UseShellExecute <- false
+        use compiler = Process.Start start
+        let output = compiler.StandardOutput.ReadToEndAsync()
+        let errors = compiler.StandardError.ReadToEndAsync()
+        compiler.StandardInput.WriteLine($"#r @\"{typeof<ConstructionSearchState>.Assembly.Location}\";;")
+        compiler.StandardInput.WriteLine("open LegoWalkers;;")
+        compiler.StandardInput.WriteLine(source+";;")
+        compiler.StandardInput.Close()
+        if not(compiler.WaitForExit 30000) then
+            compiler.Kill true
+            failwith "Compiler rejection check timed out."
+        let diagnostics = output.GetAwaiter().GetResult()+errors.GetAwaiter().GetResult()
+        Assert.NotEqual(0,compiler.ExitCode)
+        Assert.Contains(diagnostic,diagnostics)
 
     [<Fact>]
     let ``finite conflict reduction checks jointly freed choices and respects its budget`` () =

@@ -2,13 +2,21 @@ namespace LegoWalkers
 
 open System
 
-type RankedCandidates<'candidate> = private RankedCandidates of 'candidate list
+type RankedCandidates<'candidate> = private {
+    OrderedCandidates: 'candidate list
+    SourceEnumerationComplete: bool
+}
+with
+    member this.Count = this.OrderedCandidates.Length
+    member this.IsEmpty = this.OrderedCandidates.IsEmpty
+    member this.EnumerationComplete = this.SourceEnumerationComplete
 
 type BoundedCandidates<'candidate> = private {
     SelectedCandidates: 'candidate list
     EnumeratedCandidateCount: int
     MaximumCandidateCount: int
     ReservedCandidateCount: int
+    SourceEnumerationComplete: bool
 }
 with
     member this.Count = this.SelectedCandidates.Length
@@ -16,19 +24,54 @@ with
     member this.Limit = this.MaximumCandidateCount
     member this.ReservedCount = this.ReservedCandidateCount
     member this.OmittedCount = this.AvailableCount-this.Count
+    member this.IsEmpty = this.SelectedCandidates.IsEmpty
+    member this.EnumerationComplete = this.SourceEnumerationComplete
 
 module RankedCandidates =
     let createBy identity rank sources =
-        sources |> List.concat |> List.distinctBy identity |> List.sortBy rank |> RankedCandidates
+        {OrderedCandidates=sources |> List.concat |> List.distinctBy identity |> List.sortBy rank
+         SourceEnumerationComplete=true}
 
     let create rank sources = createBy id rank sources
 
-    let toList (RankedCandidates candidates) = candidates
+    let toList (candidates: RankedCandidates<'candidate>) = candidates.OrderedCandidates
 
-    let mapi mapping (RankedCandidates candidates) = List.mapi mapping candidates
+    let mapi mapping (candidates: RankedCandidates<'candidate>) = List.mapi mapping candidates.OrderedCandidates
 
-    let bound limit reserved (RankedCandidates candidates) =
+    let tryPick chooser (candidates: RankedCandidates<'candidate>) = List.tryPick chooser candidates.OrderedCandidates
+
+    let rank ranking (candidates: RankedCandidates<'candidate>) =
+        {candidates with OrderedCandidates=List.sortBy ranking candidates.OrderedCandidates}
+
+    let filter predicate (candidates: RankedCandidates<'candidate>) =
+        {candidates with OrderedCandidates=List.filter predicate candidates.OrderedCandidates}
+
+    let collect ranking mapping (candidates: RankedCandidates<'candidate>) =
+        let ranked = create ranking [candidates.OrderedCandidates |> List.collect mapping]
+        {ranked with SourceEnumerationComplete=candidates.EnumerationComplete}
+
+    let merge ranking (sources: RankedCandidates<'candidate> list) =
+        let ranked = create ranking (sources |> List.map toList)
+        {ranked with SourceEnumerationComplete=sources |> List.forall _.EnumerationComplete}
+
+    let ofBounded (candidates: BoundedCandidates<'candidate>) =
+        {OrderedCandidates=candidates.SelectedCandidates
+         SourceEnumerationComplete=candidates.EnumerationComplete && candidates.OmittedCount=0}
+
+    let prefix limit ranking candidates =
+        if limit<0 then invalidArg "limit" "An enumeration limit cannot be negative."
+        use enumerator = (candidates |> Seq.distinct).GetEnumerator()
+        let selected = ResizeArray<_>()
+        // Reaching the limit leaves the unseen tail unknown; do not evaluate a lookahead candidate.
+        let mutable complete = false
+        while selected.Count<limit && not complete do
+            if enumerator.MoveNext() then selected.Add enumerator.Current else complete<-true
+        let ranked = create ranking [List.ofSeq selected]
+        {ranked with SourceEnumerationComplete=complete}
+
+    let bound limit reserved (ranked: RankedCandidates<'candidate>) =
         if limit<0 then invalidArg "limit" "A candidate limit cannot be negative."
+        let candidates = ranked.OrderedCandidates
         let reserved = List.distinct reserved
         if reserved.Length>limit then
             invalidArg "reserved" "Reserved candidates exceed the candidate limit."
@@ -38,12 +81,15 @@ module RankedCandidates =
                                 |> List.truncate (limit-reserved.Length)
         {SelectedCandidates=candidates |> List.filter (fun candidate ->
             List.contains candidate reserved || List.contains candidate others)
-         EnumeratedCandidateCount=candidates.Length;MaximumCandidateCount=limit;ReservedCandidateCount=reserved.Length}
+         EnumeratedCandidateCount=candidates.Length;MaximumCandidateCount=limit;ReservedCandidateCount=reserved.Length
+         SourceEnumerationComplete=ranked.EnumerationComplete}
 
 module BoundedCandidates =
     let toList (candidates: BoundedCandidates<'candidate>) = candidates.SelectedCandidates
 
     let mapi mapping (candidates: BoundedCandidates<'candidate>) = List.mapi mapping candidates.SelectedCandidates
+
+    let tryPick chooser (candidates: BoundedCandidates<'candidate>) = List.tryPick chooser candidates.SelectedCandidates
 
 type ConstructionGoal = {
     Id: string

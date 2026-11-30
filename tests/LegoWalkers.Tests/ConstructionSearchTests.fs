@@ -70,6 +70,43 @@ module ConstructionSearchTests =
         Assert.Equal(0,complete.OmittedCount)
 
     [<Fact>]
+    let ``ranked prefixes stop without lookahead and preserve uncertainty through bounded merges`` () =
+        let mutable examined,disposed = 0,false
+        let source = seq {
+            try
+                for value in [4;4;1;3;2] do
+                    examined<-examined+1
+                    yield value
+            finally disposed<-true
+        }
+        let prefix = RankedCandidates.prefix 2 id source
+        Assert.Equal<int list>([1;4],RankedCandidates.toList prefix)
+        Assert.Equal(3,examined)
+        Assert.True disposed
+        Assert.False prefix.EnumerationComplete
+        let bounded = prefix |> RankedCandidates.bound 1 []
+        Assert.Equal(1,bounded.OmittedCount)
+        let merged = RankedCandidates.merge id
+                         [RankedCandidates.ofBounded bounded;RankedCandidates.create id [[2]]]
+                     |> RankedCandidates.filter ((<>) 1)
+                     |> RankedCandidates.collect id (fun value -> [value;value+10])
+                     |> RankedCandidates.bound 8 []
+        Assert.Equal<int list>([2;12],BoundedCandidates.toList merged)
+        Assert.False merged.EnumerationComplete
+        Assert.False((RankedCandidates.prefix 0 id source).EnumerationComplete)
+        Assert.Equal(3,examined)
+        Assert.Throws<ArgumentException>(fun () -> RankedCandidates.prefix -1 id source |> ignore) |> ignore
+
+    [<Fact>]
+    let ``completed prefix enumeration does not erase subsequent selection truncation`` () =
+        let complete = RankedCandidates.prefix 3 id [2;1]
+        Assert.True complete.EnumerationComplete
+        let selected = complete |> RankedCandidates.bound 1 []
+        Assert.True selected.EnumerationComplete
+        let downstream = RankedCandidates.ofBounded selected
+        Assert.False downstream.EnumerationComplete
+
+    [<Fact>]
     let ``blocked pool scheduling advice yields without pruning and survives checkpoint replay`` () =
         let state = seed [goal "layout" [] false;goal "support" ["layout"] false]
         let mutable alternateChecked = false
@@ -236,6 +273,7 @@ module ConstructionSearchTests =
     [<InlineData("let forged: WalkerPackagingConstruction = { WitnessScreened=Unchecked.defaultof<_>; WitnessRealized=Unchecked.defaultof<_>; WitnessAddedPartIds=[]; WitnessRetainedFramePartIds=[]; WitnessRemovedPartIds=[]; WitnessDerivation=[]; WitnessClearance=Unchecked.defaultof<_> }", "FS1093")>]
     [<InlineData("let replace (witness: WalkerPackagingConstruction) (realized: RealizedWalker) = { witness with WitnessRealized=realized }", "FS1093")>]
     [<InlineData("let append (domain: BoundedCandidates<int>) = { domain with SelectedCandidates=[] }", "FS1093")>]
+    [<InlineData("let append (domain: RankedCandidates<int>) = { domain with OrderedCandidates=[] }", "FS1093")>]
     [<InlineData("let unranked = RankedCandidates.bound 2 [] [3;1;2]", "FS0001")>]
     [<InlineData("let unbounded (domain: RankedCandidates<int>) = BoundedCandidates.mapi (fun index value -> index,value) domain", "FS0001")>]
     [<InlineData("let misuse (model: WalkerBalanceModel) = { model with TotalMassKg=model.SupportHalfSpanLdu.X }", "FS0001")>]

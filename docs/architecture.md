@@ -201,6 +201,30 @@ the enumerated local domain after existing filters and upstream bounds, not all
 possible physical layouts. An omitted or empty bounded pool is not an independent
 proof of physical impossibility.
 
+### Completed milestone: ranked scaffold, drive and support production domains
+
+Scaffold alternatives retain a bounded domain, including the reserved inherited
+frame, until proof-production costs are assigned. Drive routes remain ranked in
+the production cache. Motion-support routes and their merged two-sided pools
+remain bounded; connector alternatives, clearance filtering and support ranking
+retain a ranked domain through the physical replay callback. That callback no
+longer accepts a plain list of choices. Joint-planner DTOs and inspection/list
+helpers remain explicit interchange boundaries, not production ranking owners.
+
+The shared owner also records whether its source enumeration was completed.
+Expensive route and scaffold generators retain their existing lazy prefix and
+work budgets; stopping at the prefix limit leaves completion unknown, without
+evaluating an extra lookahead candidate. Merging, filtering, expansion and
+rebinding a truncated pool cannot silently promote it to a complete enumeration.
+Available/omitted counts describe the observed local pool, not unseen geometry.
+Completing an enumeration still establishes only the generator's budgeted local
+domain, not exhaustive physical impossibility.
+
+Completion checks cover prefix laziness, propagation of incomplete domains,
+reserved scaffolds, regeneration of blocked support pools and compiler rejection
+of forged ranked values. Pre/post-refactor comparisons preserved route ordering,
+scaffold output, construction checkpoint and resulting genotype identities.
+
 ### Second milestone: explicit forward frame and qualification kernel
 
 New evaluations retain signed world-space measurements and select one fixed
@@ -367,10 +391,12 @@ atomic filesystem publication. Archive/seed owners retain those checks.
 This milestone deliberately does not convert every search domain or every
 validated Python value. The remaining work is tracked by architectural boundary:
 
-1. **Ranked and bounded domains (started):** motor layouts and bounded component
-   assignments finalize ranking before production priority; placement bounds
-   record truncation and reserved diversity explicitly. Extend this contract to
-   remaining scaffold, route and support domains.
+1. **Ranked and bounded domains (complete for the current production domains):**
+   motor layouts, component assignments, scaffold choices, drive routes and
+   support replay retain their ranked/bounded owners until production priority.
+   Prefix completeness, truncation and reserved diversity remain explicit.
+   Future grammar productions must join this contract rather than append to an
+   already finalized domain.
 2. **Opaque validated values (started):** motion, realization and construction
    witnesses are protected; extend ownership to admitted candidates and completed
    observations without hiding editable input data.

@@ -150,14 +150,15 @@ module WalkerPackagingTests =
                         Rotation={X=Vec3.create 0 0 1;Y=Vec3.create 1 0 0;Z=Vec3.create 0 1 0}}
         let occupied,blocked,clear = pin "occupied" 0,pin "blocked" 0,pin "clear" 40
         let mutable regenerations = 0
-        let regenerate routes () = regenerations<-regenerations+1;routes
-        Assert.True(WalkerPackaging.supportDomainCompatible [occupied] [[],[clear]] [] (regenerate []))
+        let domain routes = RankedCandidates.create (fun _ -> ()) [routes] |> RankedCandidates.bound 8 []
+        let regenerate routes () = regenerations<-regenerations+1;domain routes
+        Assert.True(WalkerPackaging.supportCandidatesCompatible [occupied] (domain [[],[clear]]) [] (regenerate []))
         Assert.Equal(0,regenerations)
-        Assert.True(WalkerPackaging.supportDomainCompatible [occupied] [[],[blocked]] [] (regenerate [[],[clear]]))
+        Assert.True(WalkerPackaging.supportCandidatesCompatible [occupied] (domain [[],[blocked]]) [] (regenerate [[],[clear]]))
         Assert.Equal(1,regenerations)
-        Assert.False(WalkerPackaging.supportDomainCompatible [occupied] [[],[blocked]] [] (regenerate []))
+        Assert.False(WalkerPackaging.supportCandidatesCompatible [occupied] (domain [[],[blocked]]) [] (regenerate []))
         Assert.Equal(2,regenerations)
-        Assert.False(WalkerPackaging.supportDomainCompatible [occupied] [[],[clear]] [blocked] (regenerate [[],[clear]]))
+        Assert.False(WalkerPackaging.supportCandidatesCompatible [occupied] (domain [[],[clear]]) [blocked] (regenerate [[],[clear]]))
         Assert.Equal(2,regenerations)
 
     [<Fact>]
@@ -404,8 +405,12 @@ module WalkerPackagingTests =
             {body with Parts=parts})
         let request = {request with Source={request.Source with Bodies=bodies}}
         let source = request.Source
-        let alternatives = WalkerScaffold.options request screened |> Result.defaultWith (Realization.json >> failwith)
+        let domain = WalkerScaffold.candidateOptionsProgressObserved None None request screened
+                     |> Result.defaultWith (Realization.json >> failwith)
+        let alternatives = BoundedCandidates.toList domain
         Assert.InRange(alternatives.Length,2,WalkerScaffold.maximumAlternatives)
+        Assert.Equal(1,domain.ReservedCount)
+        Assert.Equal(WalkerScaffold.maximumAlternatives,domain.Limit)
         Assert.Contains(source,alternatives)
         for candidate in alternatives |> List.filter ((<>) source) do
             let ids = (candidate.Bodies |> List.collect _.Parts) @ candidate.Mounts @ (candidate.Connections |> List.map _.Placement) |> List.map _.Id

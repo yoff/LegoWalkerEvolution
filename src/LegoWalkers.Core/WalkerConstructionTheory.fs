@@ -297,7 +297,7 @@ module WalkerConstructionTheory =
         |> RankedCandidates.bound 9 [request.Targets]
         |> BoundedCandidates.toList
 
-    let motorDriveOptions (request: WalkerPackagingRequest) =
+    let motorDriveCandidates (request: WalkerPackagingRequest) =
         let motor = request.Targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement
         let envelope = WalkerMotionSpace.partEnvelope motor
         let root = request.Drive.Gears |> List.find (fun (body,_) -> body=request.Drive.Root) |> snd
@@ -325,10 +325,14 @@ module WalkerConstructionTheory =
             abs(motor.Position.X-root.Position.X)<1e-6 && abs(motor.Position.Y-root.Position.Y)<1e-6
             && WalkerPackaging.motorOutputAllows motor (List.min walls) (List.max walls)
             && WalkerMotionSpace.fitsFixed [motor] (route.Drive.Gears |> List.map snd))
-        |> List.sortBy (fun route ->
-            not(legacy |> List.exists (fun original -> original.Drive=route.Drive)),
-            route.Drive.Gears |> List.sumBy (fun (_,gear) -> WalkerClearance.initialOverlapRisk motor gear),
-            abs((route.Drive.Gears |> List.find (fun (body,_) -> body=route.Drive.Root) |> snd).Position.Z-root.Position.Z))
+        |> fun candidates ->
+            RankedCandidates.createBy (fun route -> identity route.Drive) (fun route ->
+                not(legacy |> List.exists (fun original -> original.Drive=route.Drive)),
+                route.Drive.Gears |> List.sumBy (fun (_,gear) -> WalkerClearance.initialOverlapRisk motor gear),
+                abs((route.Drive.Gears |> List.find (fun (body,_) -> body=route.Drive.Root) |> snd).Position.Z-root.Position.Z))
+                [candidates]
+
+    let motorDriveOptions request = motorDriveCandidates request |> RankedCandidates.toList
 
     let private placedMasses (request: WalkerPackagingRequest) (targets: WalkerComponentTarget list) =
         request.Balance |> Option.map (fun model ->
@@ -577,11 +581,11 @@ module WalkerConstructionTheory =
         preparing "Sampling driven motion."
         let frames = Motion.sample screened.Graph (reference.Frames |> List.map (fun f -> f.InputAngle*request.Drive.MotorClockScale))
         let cachedMotion = reference,screened,frames
-        let routeCache = Dictionary<string,(WalkerPlacement list * WalkerPlacement list) list>()
+        let routeCache = Dictionary<string,BoundedCandidates<WalkerPlacement list * WalkerPlacement list>>()
         let spaceCache = Dictionary<string,Result<WalkerMotionSpace.Space,GateDecision>>()
         let fitCache = Dictionary<string * string * WalkerPlacement,bool>()
         let targetCache = Dictionary<string,Result<BoundedCandidates<int * WalkerComponentTarget list>,GateDecision>>()
-        let driveCache = Dictionary<string,WalkerPackagingRequest list>()
+        let driveCache = Dictionary<string,RankedCandidates<WalkerPackagingRequest>>()
         let buildCache = Dictionary<string,Result<WalkerPackagingConstruction,GateDecision>>()
         let jointProblems = Dictionary<string,ConstructionJointProblem>()
         let jointPlans = Dictionary<string,(string * string) list * ConstructionJointPlan>()
@@ -599,7 +603,7 @@ module WalkerConstructionTheory =
             @ (source.Connections |> List.filter (fun c -> not(c.Hinges |> List.exists bearingIds.Contains)) |> List.map _.Placement)
             |> List.filter (fun p -> not(remove.Contains p.Id))
         let frames =
-            lazy (WalkerScaffold.optionsProgressObserved progress inspect request screened |> Result.map (List.mapi (fun index source ->
+            lazy (WalkerScaffold.candidateOptionsProgressObserved progress inspect request screened |> Result.map (BoundedCandidates.mapi (fun index source ->
                 let frame,removed = WalkerPackaging.scaffold {request with Source=source}
                 let parts = frame @ (source.Mounts |> List.filter (fun p -> not(removed.Contains p.Id)))
                 {Key=identity source;Parts=parts;Bodies=[ground];Cost=float index;Value=source;Introduces=[];Bonds=[]})))
@@ -675,11 +679,11 @@ module WalkerConstructionTheory =
                                 match driveCache.TryGetValue key with
                                 | true,routes -> routes
                                 | _ ->
-                                    let routes = motorDriveOptions
+                                    let routes = motorDriveCandidates
                                                      {request with Source=source;Targets=targets;Balance=WalkerScaffold.balanceForSource request source}
                                     driveCache.Add(key,routes)
                                     routes
-                            let alternatives = routes |> List.mapi (fun index route ->
+                            let alternatives = routes |> RankedCandidates.mapi (fun index route ->
                                 {Key=identity route.Drive;Parts=route.Drive.Gears |> List.map snd;Bodies=Set.toList driveBodies
                                  Cost=float index;Value=route;Introduces=detailGoals route;Bonds=[]})
                             resolve proof byGoal["drive"] "required-spur-drive-with-optional-compound-output-planes" alternatives
@@ -749,10 +753,10 @@ module WalkerConstructionTheory =
                                              goal.StartsWith($"packaging-{request.Source.MotorPart}-")))
                                      | JointInconclusive _ -> preferred <- Map.empty
                                      result})
-                        let choose key rule bodies (alternatives: WalkerPlacement list list) =
+                        let choose key rule bodies (alternatives: RankedCandidates<WalkerPlacement list>) =
                             if unresolved.IsSome then invalidOp "The realizer continued beyond an unresolved production."
                             if not(byGoal.ContainsKey key) then invalidArg "checkpoint" $"Unknown construction obligation {key}."
-                            let options = alternatives |> List.mapi (fun index parts ->
+                            let options = alternatives |> RankedCandidates.mapi (fun index parts ->
                                 let cost = parts |> List.sumBy (fun p ->
                                     if (Catalog.get p.Part).Connector.IsSome then
                                         let low,high = Catalog.shaftRange p.Part

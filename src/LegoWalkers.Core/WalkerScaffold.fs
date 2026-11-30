@@ -42,7 +42,7 @@ module WalkerScaffold =
                         CenterOfMassLdu=Vec3.create ((1.0/mass)*momentX) ((1.0/mass)*momentY) ((1.0/mass)*momentZ)
                         ScaffoldComponents=model.ScaffoldComponents |> Option.map (List.filter (fun c -> selected.ContainsKey c.Part))})
 
-    let optionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =
+    let candidateOptionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =
         let ids =
             (request.Source.Bodies |> List.collect _.Parts) @ request.Source.Mounts
             @ (request.Source.Connections |> List.map _.Placement) |> List.map _.Id
@@ -125,13 +125,14 @@ module WalkerScaffold =
                                         (beams @ connectors) |> List.forall (fun p ->
                                             clear p && WalkerMotionSpace.fitsFixed [p] (fixedStock @ occupied))
                                     let route =
-                                        socketChoices |> List.sortBy (fun socket ->
+                                        RankedCandidates.create (fun socket ->
                                             anchors |> List.map (Vec3.distance socket) |> List.min)
-                                        |> List.tryPick (fun socket ->
+                                            [socketChoices]
+                                        |> RankedCandidates.tryPick (fun socket ->
                                             let center = request.Source.Feet |> List.averageBy _.Depth
                                             let plane = socket.Z+(if socket.Z<center then -20.0 else 20.0)
-                                            WalkerPackaging.motionSupportRoutesWithPruning accepts side prefix anchors occupied socket plane
-                                            |> List.tryPick (fun (beams,connectors) ->
+                                            WalkerPackaging.motionSupportCandidatesWithPruning accepts side prefix anchors occupied socket plane
+                                            |> BoundedCandidates.tryPick (fun (beams,connectors) ->
                                                 match WalkerPackaging.pin (prefix+"-mount-pin") socket {socket with Z=plane} with
                                                 | Error _ -> None
                                                 | Ok mount ->
@@ -159,10 +160,16 @@ module WalkerScaffold =
                                                if b.Body=ground then {b with Parts=kept @ fixedParts @ moved @ List.ofSeq parts} else b)
                                            Mounts=(request.Source.Mounts |> List.filter (fun p -> removed.Contains p.Id)) @ mounts @ List.ofSeq pins}
             }
-            let candidates = alternatives |> Seq.distinct |> Seq.truncate (maximumAlternatives-1) |> Seq.toList
-            if request.Targets |> List.forall (fun t -> t.ToleranceLdu=Vec3.zero) then
-                request.Source::candidates
-            else candidates @ [request.Source])
+            let candidates = alternatives |> RankedCandidates.prefix (maximumAlternatives-1) (fun _ -> ())
+                                          |> RankedCandidates.bound (maximumAlternatives-1) []
+            let fixedLayout = request.Targets |> List.forall (fun t -> t.ToleranceLdu=Vec3.zero)
+            let rank source = if (source=request.Source)=fixedLayout then 0 else 1
+            RankedCandidates.merge rank
+                [RankedCandidates.ofBounded candidates;RankedCandidates.create rank [[request.Source]]]
+            |> RankedCandidates.bound maximumAlternatives [request.Source])
+
+    let optionsProgressObserved progress inspect request screened =
+        candidateOptionsProgressObserved progress inspect request screened |> Result.map BoundedCandidates.toList
 
     let optionsObserved inspect request screened = optionsProgressObserved None inspect request screened
 

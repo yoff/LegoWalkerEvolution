@@ -263,9 +263,12 @@ module WalkerPackaging =
                     if abs(a.Z-firstPlane)<=40.0+1e-6
                        && Vec3.distance {a with Z=0.0} {socket with Z=0.0}>20.0 then Some(a,firstPlane)
                     else None))
-            |> List.sortBy (fun (a,firstPlane) ->
-                Vec3.distance {a with Z=0.0} {socket with Z=0.0},abs(a.Z-firstPlane),a.X,a.Y,a.Z,firstPlane)
-            |> List.truncate maximumAnchorChoices
+            |> fun candidates ->
+                RankedCandidates.create (fun (a,firstPlane) ->
+                    Vec3.distance {a with Z=0.0} {socket with Z=0.0},abs(a.Z-firstPlane),a.X,a.Y,a.Z,firstPlane)
+                    [candidates]
+            |> RankedCandidates.bound maximumAnchorChoices []
+            |> BoundedCandidates.toList
         let anchors = routesToPlane |> List.groupBy fst |> List.sortBy (fun (anchor,_) -> anchor.X,anchor.Y,anchor.Z)
         let lengths =
             stock |> List.collect (fun a -> stock |> List.map (fun b -> a,b))
@@ -350,12 +353,19 @@ module WalkerPackaging =
                             true
                     yield! routesWithCount false takeLegacy acceptsPartial orientation prefix anchors occupied count socket plane
                            |> Seq.truncate maximumMotionRoutesPerTopology |> Seq.filter accepts
-        } |> Seq.distinct |> Seq.truncate 8 |> Seq.toList
+        } |> RankedCandidates.prefix 8 (fun _ -> ())
+          |> RankedCandidates.bound 8 []
 
-    let motionSupportRoutes accepts = boundedMotionRoutes false (fun _ -> true) accepts
+    let motionSupportRoutes accepts orientation prefix anchors occupied socket plane =
+        boundedMotionRoutes false (fun _ -> true) accepts orientation prefix anchors occupied socket plane
+        |> BoundedCandidates.toList
 
     /// The predicate must reject each unsafe part independently, including incomplete routes.
-    let motionSupportRoutesWithPruning accepts = boundedMotionRoutes true accepts accepts
+    let motionSupportCandidatesWithPruning accepts = boundedMotionRoutes true accepts accepts
+
+    let motionSupportRoutesWithPruning accepts orientation prefix anchors occupied socket plane =
+        motionSupportCandidatesWithPruning accepts orientation prefix anchors occupied socket plane
+        |> BoundedCandidates.toList
 
     let supportDomainCompatible (prospective: WalkerPlacement list) knownRoutes (mounts: WalkerPlacement list) regenerate =
         let free (pins: WalkerPlacement list) =
@@ -367,6 +377,10 @@ module WalkerPackaging =
         && ((knownRoutes |> List.exists (snd >> free))
             // A truncated cached pool cannot prove failure; regenerate with the full prospective occupancy.
             || not(List.isEmpty (regenerate ())))
+
+    let supportCandidatesCompatible prospective knownRoutes mounts regenerate =
+        supportDomainCompatible prospective (BoundedCandidates.toList knownRoutes) mounts
+            (regenerate >> BoundedCandidates.toList)
 
     let private support orientation prefix anchors occupied socket plane =
         match supportRoutes orientation prefix anchors occupied socket plane |> List.tryHead with
@@ -515,10 +529,10 @@ module WalkerPackaging =
 
     let private build orientation (request: WalkerPackagingRequest)
                       (cachedMotion: (ScreenedMotion * ScreenedMotion * Result<MotionFrame list,string>) option)
-                      (routeCache: Dictionary<string,(WalkerPlacement list * WalkerPlacement list) list> option)
+                      (routeCache: Dictionary<string,BoundedCandidates<WalkerPlacement list * WalkerPlacement list>> option)
                       (spaceCache: Dictionary<string,Result<WalkerMotionSpace.Space,GateDecision>> option)
                       (fitCache: Dictionary<string * string * WalkerPlacement,bool> option)
-                      (choose: (string -> string -> string list -> WalkerPlacement list list -> int option) option)
+                      (choose: (string -> string -> string list -> RankedCandidates<WalkerPlacement list> -> int option) option)
                       (inspect: ((unit -> WalkerConstructionInspection) -> unit) option)
                       (progress: (WalkerConstructionProgress -> unit) option)
                       (planning: WalkerSupportPlanning option) =
@@ -659,7 +673,8 @@ module WalkerPackaging =
                                 []
                             else
                                 let alternatives = motorOptions |> List.map snd
-                                match select "motor-mount" "select-stock-motor-mount-motif" [ground] alternatives with
+                                match select "motor-mount" "select-stock-motor-mount-motif" [ground]
+                                             (RankedCandidates.create (fun _ -> ()) [alternatives]) with
                                 | None -> []
                                 | Some index ->
                                     derivation.Add $"MotorMount -> {fst motorOptions[index]}"
@@ -706,7 +721,7 @@ module WalkerPackaging =
                         let mutable shaftObstacles = request.Drive.Axles |> List.map (fun (body,part) ->
                             body,WalkerClearance.initialEnvelope {part with Part="3708.dat"})
                         let mutable pendingSupports: (string * Vec3 * float * WalkerPlacement list * WalkerPlacement list * string list) list = []
-                        let mutable supportWitnesses: Map<string,(WalkerPlacement list * WalkerPlacement list) list> = Map.empty
+                        let mutable supportWitnesses: Map<string,BoundedCandidates<WalkerPlacement list * WalkerPlacement list>> = Map.empty
                         let risk bodies parts =
                             let envelopes = obstacles @ (shaftObstacles |> List.choose (fun (body,envelope) ->
                                 if List.contains body bodies then None else Some envelope))
@@ -718,14 +733,15 @@ module WalkerPackaging =
                             activeRule<-"forward-check-bounded-support-route-domain"
                             let cacheKey = Realization.json (fitContext,prefix,anchors,used,extras,mounts,obstacles,shaftObstacles,bodies,socket,plane)
                             let choices () =
-                                if not(fits ground (extras @ mounts)) then []
+                                if not(fits ground (extras @ mounts)) then
+                                    RankedCandidates.create (fun _ -> ()) [[]] |> RankedCandidates.bound 8 []
                                 else
-                                    [1;-1] |> List.collect (fun side ->
-                                        motionSupportRoutesWithPruning (fun (parts,pins) -> fits ground (parts @ pins))
-                                            side prefix anchors used socket plane)
-                                    |> List.sortBy (fun (parts,pins) ->
+                                    [1;-1] |> List.map (fun side ->
+                                        motionSupportCandidatesWithPruning (fun (parts,pins) -> fits ground (parts @ pins))
+                                            side prefix anchors used socket plane |> RankedCandidates.ofBounded)
+                                    |> RankedCandidates.merge (fun (parts,pins) ->
                                         risk bodies (parts @ pins),parts |> List.sumBy (fun p -> (Catalog.get p.Part).Ports.Length))
-                                    |> List.truncate 8
+                                    |> RankedCandidates.bound 8 []
                             match routeCache with
                             | None -> choices ()
                             | Some cache ->
@@ -735,24 +751,26 @@ module WalkerPackaging =
                                     let routes = choices ()
                                     cache.Add(cacheKey,routes)
                                     routes
-                        let supportAlternatives (routes: (WalkerPlacement list * WalkerPlacement list) list)
+                        let supportAlternatives (routes: BoundedCandidates<WalkerPlacement list * WalkerPlacement list>)
                                                 (extras: WalkerPlacement list) (mounts: WalkerPlacement list) (used: WalkerPlacement list) =
-                            let basic = routes |> List.map (fun (parts,pins) -> parts @ extras @ pins @ mounts)
+                            let basic = routes |> RankedCandidates.ofBounded
+                                               |> RankedCandidates.collect (fun _ -> ()) (fun (parts,pins) -> [parts @ extras @ pins @ mounts])
                             let longer =
-                                basic |> List.collect (fun parts ->
+                                basic |> RankedCandidates.collect (fun _ -> ()) (fun parts ->
                                     let short = parts |> List.filter (fun p -> p.Part="4459.dat") |> List.map _.Id
                                     (short |> List.map List.singleton) @ (if short.Length>1 then [short] else [])
                                     |> List.map (fun ids -> parts |> List.map (fun p ->
                                         if List.contains p.Id ids then {p with Part="6558.dat"} else p)))
-                                |> List.filter (fun parts ->
+                                |> RankedCandidates.filter (fun parts ->
                                     let pins = parts |> List.filter (fun p -> (Catalog.get p.Part).Connector.IsSome)
                                     pins |> List.forall (fun pin ->
                                         used @ pins |> List.forall (fun other ->
                                             pin.Id=other.Id || not(Catalog.shaftsOverlap pin.Part pin.Position pin.Rotation
                                                                  other.Part other.Position other.Rotation))))
-                            basic @ (longer |> List.distinct |> List.truncate 8)
+                                |> RankedCandidates.bound 8 []
+                            RankedCandidates.merge (fun _ -> ()) [basic;RankedCandidates.ofBounded longer]
                         let rankSupport bodies structural alternatives =
-                            alternatives |> List.filter (fits ground) |> List.sortBy (fun parts ->
+                            alternatives |> RankedCandidates.filter (fits ground) |> RankedCandidates.rank (fun parts ->
                                 let beams = parts |> List.filter (fun p -> (Catalog.get p.Part).Connector.IsNone)
                                 let pins = parts |> List.filter (fun p -> (Catalog.get p.Part).Connector.IsSome)
                                 pins |> List.sumBy (fun p -> contactCapacityDeficit p (structural @ beams) 0),risk bodies parts)
@@ -765,10 +783,10 @@ module WalkerPackaging =
                                 let routes =
                                     match choose with
                                     | None ->
-                                        motionSupportRoutesWithPruning (fun (parts,pins) -> fits ground (parts @ extras @ pins @ mounts))
+                                        motionSupportCandidatesWithPruning (fun (parts,pins) -> fits ground (parts @ extras @ pins @ mounts))
                                             orientation prefix anchors (occupied @ List.ofSeq addedPins) socket plane
-                                        |> List.tryHead |> Option.map (List.singleton >> Ok)
-                                        |> Option.defaultWith (fun () -> Error(routeFailure ()))
+                                        |> RankedCandidates.ofBounded |> RankedCandidates.bound 1 []
+                                        |> fun routes -> if routes.IsEmpty then Error(routeFailure ()) else Ok routes
                                     | Some _ ->
                                         let choices = supportDomain prefix socket plane extras mounts bodies (occupied @ List.ofSeq addedPins)
                                         if choices.IsEmpty then
@@ -779,10 +797,11 @@ module WalkerPackaging =
                                 | Ok routes ->
                                     let alternatives =
                                         match choose with
-                                        | None -> routes |> List.map (fun (parts,pins) -> parts @ extras @ pins @ mounts)
+                                        | None -> routes |> RankedCandidates.ofBounded
+                                                         |> RankedCandidates.collect (fun _ -> ()) (fun (parts,pins) -> [parts @ extras @ pins @ mounts])
                                         | Some _ -> supportAlternatives routes extras mounts (occupied @ List.ofSeq addedPins)
                                     let blocked = ResizeArray<string>()
-                                    let alternatives = alternatives |> List.filter (fun parts ->
+                                    let alternatives = alternatives |> RankedCandidates.filter (fun parts ->
                                         let hits = [
                                             for pin in parts |> List.filter (fun p -> (Catalog.get p.Part).Connector.IsSome) do
                                                 for other in addedPins do
@@ -797,24 +816,25 @@ module WalkerPackaging =
                                     let alternatives =
                                         match planning with
                                         | None -> alternatives
-                                        | Some plan -> alternatives |> List.filter (fun parts -> plan.CheckRoute prefix parts |> Option.isNone)
+                                        | Some plan -> alternatives |> RankedCandidates.filter (fun parts -> plan.CheckRoute prefix parts |> Option.isNone)
                                     let alternatives =
                                         if choose.IsNone then alternatives
                                         else
-                                            alternatives |> List.filter (fun parts ->
+                                            alternatives |> RankedCandidates.filter (fun parts ->
                                                 let prospective = List.ofSeq addedPins @ (parts |> List.filter (fun p -> (Catalog.get p.Part).Connector.IsSome))
                                                 pendingSupports |> List.forall (fun (next,socket,plane,extras,mounts,bodies) ->
-                                                    supportDomainCompatible prospective supportWitnesses[next] mounts
+                                                    supportCandidatesCompatible prospective supportWitnesses[next] mounts
                                                         (fun () -> supportDomain next socket plane extras mounts bodies (occupied @ prospective))))
                                     if alternatives.IsEmpty then
                                         failure<-Some(error "bounded-support-domain-empty"
                                             (prefix::((Seq.append blocked (addedPins |> Seq.map _.Id)) |> Seq.distinct |> Seq.toList)))
                                     else
-                                        let rule = if (fst routes.Head).Length=2 then "two-beam-covered-pin-bracket" else "multi-beam-covered-pin-bracket"
+                                        let first = routes |> BoundedCandidates.toList |> List.head
+                                        let rule = if (fst first).Length=2 then "two-beam-covered-pin-bracket" else "multi-beam-covered-pin-bracket"
                                         match select prefix rule bodies alternatives with
                                         | None -> ()
                                         | Some index ->
-                                            let pins,parts = alternatives[index] |> List.partition (fun p -> (Catalog.get p.Part).Connector.IsSome)
+                                            let pins,parts = (RankedCandidates.toList alternatives)[index] |> List.partition (fun p -> (Catalog.get p.Part).Connector.IsSome)
                                             addedParts.AddRange parts;addedPins.AddRange pins
                                             derivation.Add $"Support({prefix}) -> {rule}"
                         let gearMap = request.Drive.Gears |> List.groupBy fst |> List.map (fun (body,gears) -> body,gears |> List.map snd) |> Map.ofList
@@ -872,7 +892,7 @@ module WalkerPackaging =
                                         {requestedAxle with Id="pivot-"+hinge.Id;Part=part;Position={requestedAxle.Position with Z=center}}))
                                 activeGoal <- "axle-"+body
                                 activeRule <- "stock-axle-wall-coverage"
-                                let axleChoices = spanningAxles |> List.filter (fun axle -> fits body [axle]) |> List.sortBy (fun axle ->
+                                let axleChoices = [spanningAxles |> List.filter (fun axle -> fits body [axle])] |> RankedCandidates.create (fun axle ->
                                         let foreign =
                                             request.Source.Bodies |> List.filter (fun b -> b.Body<>body && b.Body<>ground)
                                             |> List.collect _.Parts |> List.filter (fun p -> not(remove.Contains p.Id))
@@ -890,10 +910,11 @@ module WalkerPackaging =
                                     failure<-Some(error (if spanningAxles.IsEmpty then "unsupported-output-axle-span" else "no-motion-clear-output-axle")
                                         ($"Required bearing/load socket wall span for {body} is {span:G6} LDU."::conflicts))
                                 if failure.IsNone then
-                                    match select ("axle-"+body) "stock-axle-wall-coverage" [body] (axleChoices |> List.map List.singleton) with
+                                    match select ("axle-"+body) "stock-axle-wall-coverage" [body]
+                                                 (axleChoices |> RankedCandidates.collect (fun _ -> ()) (List.singleton >> List.singleton)) with
                                     | None -> ()
                                     | Some index ->
-                                        let axle = axleChoices[index]
+                                        let axle = (RankedCandidates.toList axleChoices)[index]
                                         let low,high = Catalog.shaftRange axle.Part
                                         for index,plane in List.indexed planes do
                                             if plane-10.0<axle.Position.Z+low-1e-6 || plane+10.0>axle.Position.Z+high+1e-6 then
@@ -935,7 +956,7 @@ module WalkerPackaging =
                                                 failure<-Some(error "bounded-support-domain-empty" [prefix])
                                             else
                                                 supportWitnesses <- supportWitnesses.Add(prefix,routes)
-                                                ranked.Add(routes.Length,index,domain)
+                                                ranked.Add(routes.Count,index,domain)
                                     ranked |> Seq.sortBy (fun (size,index,_) -> size,index)
                                            |> Seq.map (fun (_,_,domain) -> domain) |> Seq.toList
                             pendingSupports <- ordered
@@ -949,7 +970,7 @@ module WalkerPackaging =
                                             let domains = ordered |> List.map (fun (prefix,socket,plane,extras,mounts,bodies) ->
                                                 let alternatives = supportAlternatives supportWitnesses[prefix] extras mounts occupied
                                                                    |> rankSupport bodies (frameParts @ hardware)
-                                                {Goal=prefix;Socket=socket;Plane=plane;Bodies=bodies;Alternatives=alternatives})
+                                                {Goal=prefix;Socket=socket;Plane=plane;Bodies=bodies;Alternatives=RankedCandidates.toList alternatives})
                                             let problem = supportProblem plan.Scope frameParts occupied domains
                                             let rejected = domains |> List.collect (fun domain ->
                                                 domain.Alternatives |> List.distinct |> List.choose (fun parts ->

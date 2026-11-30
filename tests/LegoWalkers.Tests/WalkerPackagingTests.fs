@@ -735,6 +735,24 @@ module WalkerPackagingTests =
         Assert.Equal(Realization.json legacy,Realization.json choices)
 
     [<Fact>]
+    let ``exported repair recompiles the parent and preserves owned repair candidates`` () =
+        let request = fixture ()
+        let _,witness = WalkerConstructionTheory.start request "exported-repair" 512 64
+                        |> WalkerConstructionTheory.advance request "exported-repair"
+        Assert.True witness.IsSome
+        let construction = witness.Value
+        let pivot = construction.Realized.Genome.Connections |> List.find (fun c ->
+            (Catalog.get c.Placement.Part).Connector=Some FrictionlessPin)
+        let feedback = {Kind="joint-port-engagement";Parts=[pivot.Placement.Id];Bodies=[]}
+        let expected = WalkerPackaging.repair request construction feedback 8
+        let restored = WalkerPackaging.repairExported request construction.Realized.Genome feedback 8
+        Assert.NotEmpty expected
+        Assert.Equal<string list>(expected |> List.map _.Realized.AssemblyId,restored |> List.map _.Realized.AssemblyId)
+        let forged = {construction.Realized.Genome with MotorPart="missing-motor"}
+        Assert.Throws<System.ArgumentException>(fun () ->
+            WalkerPackaging.repairExported request forged feedback 8 |> ignore) |> ignore
+
+    [<Fact>]
     let ``motor mounts use housing side sockets and perpendicular block witnesses`` () =
         let ports = Catalog.mountPorts "58121.dat"
         Assert.Equal(2,ports.Length)

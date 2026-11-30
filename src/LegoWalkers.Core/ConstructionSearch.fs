@@ -139,6 +139,7 @@ type ConstructionFeedback = {
     Parts: string list
     Bodies: string list
     Exact: bool
+    Authority: string
 }
 
 type ConstructionNogood = {
@@ -146,16 +147,50 @@ type ConstructionNogood = {
     Bindings: (string * string) list
     Targets: string list
     Focus: string list
+    Node: string
 }
+
+type ConstructionRejectionKind =
+    | RepairAdvice
+    | ExactWitnessRejection
+    | LocalPredicateRejection
+    | FiniteDomainRejection
 
 // Checkpoint feedback is an editable DTO, not a pruning capability.
 type ConstructionScopedConflict = private {
     ConflictScope: string
     ConflictBindings: (string * string) list
+    ConflictKind: ConstructionRejectionKind
 }
 with
     member this.Scope = this.ConflictScope
     member this.Bindings = this.ConflictBindings
+    member this.Kind = this.ConflictKind
+
+type ConstructionFiniteRejection = private {
+    FiniteScope: string
+    FiniteBindings: (string * string) list
+    FiniteNode: string
+    FiniteReason: string
+}
+with
+    member this.Scope = this.FiniteScope
+    member this.Bindings = this.FiniteBindings
+    member this.Node = this.FiniteNode
+    member this.Reason = this.FiniteReason
+
+type ConstructionVerifiedObligations = private {
+    VerifiedScope: string
+    VerifiedNode: string
+    VerifiedEvidence: string
+    VerifiedGoals: string list
+    VerifiedProofSha256: string
+}
+with
+    member this.Scope = this.VerifiedScope
+    member this.Node = this.VerifiedNode
+    member this.EvidenceSha256 = this.VerifiedEvidence
+    member this.Goals = this.VerifiedGoals
 
 type ConstructionRepairHint = {
     Reason: string
@@ -167,11 +202,13 @@ type ConstructionKnowledge = private {
     KnowledgeScope: string
     RepairFeedback: ConstructionRepairHint list
     PruningConflicts: ConstructionScopedConflict list
+    FiniteRejections: ConstructionFiniteRejection list
 }
 with
     member this.Scope = this.KnowledgeScope
     member this.RepairHints = this.RepairFeedback
     member this.Conflicts = this.PruningConflicts
+    member this.BoundedRejections = this.FiniteRejections
 
 type ConstructionSchedule = {
     FamilyKinds: string list
@@ -226,22 +263,36 @@ type ConstructionExpansion<'witness> =
     | Blocked of GateDecision
     | BlockedBy of gate: GateDecision * bindings: (string * string) list
     | BlockedByAdvised of gate: GateDecision * bindings: (string * string) list * advisory: ConstructionAdvisory
+    | FiniteDomainBlocked of gate: GateDecision * bindings: (string * string) list
+    | FiniteDomainBlockedAdvised of gate: GateDecision * bindings: (string * string) list * advisory: ConstructionAdvisory
 
 module ConstructionSearch =
-    let version = "obligation-search-v12"
+    let version = "obligation-search-v13"
     let private require condition message = if not condition then invalidArg "construction-proof" message
     let private nonempty (text: string) = not(String.IsNullOrWhiteSpace text)
     let private distinct items = List.length items=(Set.ofList items).Count
     let nodeId (proof: ConstructionProof) =
         Export.sha256 (Realization.json (proof.Scope,proof.Steps |> List.map (fun s -> s.Goal,s.Choice)))
 
+    let rejectionKind = function
+        | "repair-advice" -> RepairAdvice
+        | "exact-witness" -> ExactWitnessRejection
+        | "local-predicate" -> LocalPredicateRejection
+        | "finite-domain" -> FiniteDomainRejection
+        | _ -> invalidArg "evidence-authority" "Unknown construction rejection authority."
+
     let knowledge (state: ConstructionSearchState) =
         require (nonempty state.Scope) "Construction knowledge requires a frozen search/oracle scope."
-        let conflicts =
-            state.Nogoods |> List.choose (fun nogood ->
+        let classified =
+            state.Nogoods |> List.map (fun nogood ->
                 let feedback = nogood.Feedback
                 require (feedback.Scope=state.Scope && nonempty feedback.EvidenceSha256 && nonempty feedback.Reason)
                         "Checkpoint feedback requires matching scope and immutable evidence."
+                require (nonempty nogood.Node) "Checkpoint rejection requires its originating proof node."
+                let kind = rejectionKind feedback.Authority
+                let hard = kind=ExactWitnessRejection || kind=LocalPredicateRejection
+                require (feedback.Exact=hard) "Checkpoint exactness contradicts its evidence authority."
+                require (not hard || not nogood.Bindings.IsEmpty) "A pruning conflict requires nonempty bindings."
                 require (distinct (List.map fst nogood.Bindings)
                          && (nogood.Bindings |> List.forall (fun (goal,choice) -> nonempty goal && nonempty choice)))
                         "Checkpoint conflicts require distinct goals and nonempty binding identifiers."
@@ -249,12 +300,21 @@ module ConstructionSearch =
                 require (distinct nogood.Targets && distinct nogood.Focus
                          && (nogood.Targets @ nogood.Focus |> List.forall goals.Contains))
                         "Checkpoint repair targets must name recorded bindings."
-                if feedback.Exact then
-                    Some {ConflictScope=state.Scope;ConflictBindings=nogood.Bindings}
+                kind,nogood)
+        let conflicts =
+            classified |> List.choose (fun (kind,nogood) ->
+                if kind=ExactWitnessRejection || kind=LocalPredicateRejection then
+                    Some {ConflictScope=state.Scope;ConflictBindings=nogood.Bindings;ConflictKind=kind}
+                else None)
+        let finite =
+            classified |> List.choose (fun (kind,nogood) ->
+                if kind=FiniteDomainRejection then
+                    Some {FiniteScope=state.Scope;FiniteBindings=nogood.Bindings
+                          FiniteNode=nogood.Node;FiniteReason=nogood.Feedback.Reason}
                 else None)
         let hints = state.Nogoods |> List.map (fun nogood ->
             {Reason=nogood.Feedback.Reason;Parts=nogood.Feedback.Parts;Bodies=nogood.Feedback.Bodies})
-        {KnowledgeScope=state.Scope;RepairFeedback=hints;PruningConflicts=conflicts}
+        {KnowledgeScope=state.Scope;RepairFeedback=hints;PruningConflicts=conflicts;FiniteRejections=finite}
 
     let conflictBindings scope (conflicts: ConstructionScopedConflict list) =
         require (nonempty scope && conflicts |> List.forall (fun conflict -> conflict.Scope=scope))
@@ -436,6 +496,8 @@ module ConstructionSearch =
     let reject (feedback: ConstructionFeedback) state =
         require (feedback.Scope=state.Scope && nonempty feedback.EvidenceSha256 && nonempty feedback.Reason)
                 "Oracle feedback must be bound to this exact search/oracle scope and immutable evidence."
+        require (feedback.Authority=(if feedback.Exact then "exact-witness" else "repair-advice"))
+                "External rejection must distinguish exact witness evidence from repair advice."
         let proof = state.Pending |> Option.defaultWith (fun () -> invalidArg "feedback" "No candidate is awaiting an oracle verdict.")
         require (openGoals proof |> List.forall _.External) "Only complete local witnesses can receive oracle feedback."
         let partContributors = proof.Steps |> List.filter (fun s ->
@@ -457,27 +519,43 @@ module ConstructionSearch =
             else proof.Steps |> List.filter (fun s -> dependencies.Contains s.Goal) |> List.map _.Goal
         // Without a separately validated causal lemma, only the exact failed witness is a hard nogood.
         let nogood = {Feedback=feedback;Bindings=proof.Steps |> List.map (fun s -> s.Goal,s.Choice);Targets=targets
-                      Focus=proof.Steps |> List.filter (fun s -> relevant.Contains s.Goal) |> List.map _.Goal}
+                      Focus=proof.Steps |> List.filter (fun s -> relevant.Contains s.Goal) |> List.map _.Goal
+                      Node=nodeId proof}
         {state with Pending=None;Domains=[];Nogoods=state.Nogoods @ [nogood]
                     Refresh=state.Refresh @ [proof];Status="searching"}
 
-    let acceptVerified evidenceSha256 verifiedGoals state =
+    let verifyExternal evidenceSha256 verifiedGoals state =
         require (nonempty evidenceSha256) "An oracle acceptance requires immutable evidence."
         let proof = state.Pending |> Option.defaultWith (fun () -> invalidArg "oracle" "No candidate is awaiting an oracle verdict.")
+        validate proof |> ignore
+        require (proof.Scope=state.Scope) "The pending proof belongs to another search scope."
         let local = openGoals proof |> List.filter (fun g -> not g.External)
         require local.IsEmpty "An incomplete construction cannot be accepted."
         require (distinct verifiedGoals && Set.ofList verifiedGoals=(openGoals proof |> List.map _.Id |> Set.ofList))
                 "Oracle acceptance must explicitly verify every open external obligation."
+        {VerifiedScope=state.Scope;VerifiedNode=nodeId proof;VerifiedEvidence=evidenceSha256;VerifiedGoals=verifiedGoals
+         VerifiedProofSha256=Export.sha256(Realization.json proof)}
+
+    let acceptChecked (verified: ConstructionVerifiedObligations) state =
+        let proof = state.Pending |> Option.defaultWith (fun () -> invalidArg "oracle" "No candidate is awaiting an oracle verdict.")
+        require (verified.Scope=state.Scope && proof.Scope=state.Scope && verified.Node=nodeId proof
+                 && verified.VerifiedProofSha256=Export.sha256(Realization.json proof))
+                "Verified external obligations belong to another scope or witness."
+        require (Set.ofList verified.Goals=(openGoals proof |> List.map _.Id |> Set.ofList))
+                "Verified external obligations changed after validation."
         let mutable certified = proof
         while not (openGoals certified).IsEmpty do
             let assigned = certified.Steps |> List.map _.Goal |> Set.ofList
             let goal = openGoals certified |> List.find (fun g -> g.Requires |> List.forall assigned.Contains)
             let dependencies = certified.Steps |> List.map _.Goal
             let step =
-                {Goal=goal.Id;Rule="external-oracle";Choice=evidenceSha256;Dependencies=dependencies
+                {Goal=goal.Id;Rule="external-oracle";Choice=verified.EvidenceSha256;Dependencies=dependencies
                  Parts=[];Bodies=[];Cost=0.0;Introduced=[];Bonds=[]}
             certified <- validate {certified with Steps=certified.Steps @ [step]}
         {state with Pending=None;Status="oracle-accepted"},certified
+
+    let acceptVerified evidenceSha256 verifiedGoals state =
+        acceptChecked (verifyExternal evidenceSha256 verifiedGoals state) state
 
     let accept evidenceSha256 state =
         let proof = state.Pending |> Option.defaultWith (fun () -> invalidArg "oracle" "No candidate is awaiting an oracle verdict.")
@@ -570,7 +648,7 @@ module ConstructionSearch =
                             Diagnostics=["Registered finite domains and exact scoped conflicts exclude this partial proof; not a proof of physical impossibility."]}
                 state <- {state with Pruned=state.Pruned+1;ConstraintPruned=state.ConstraintPruned+1
                                      Rejections=state.Rejections @ [gate]}
-                observe state proof (Some(if bindings.IsEmpty then Blocked gate else BlockedBy(gate,bindings)))
+                observe state proof (Some(FiniteDomainBlocked(gate,bindings)))
             else
                 state <- {state with SeenNodes=key::state.SeenNodes;Visited=state.Visited+1}
                 state <- recordFamilyVisit proof state
@@ -586,21 +664,25 @@ module ConstructionSearch =
                 let expansion =
                     match expansion with
                     | BlockedByAdvised(gate,bindings,advisory) -> recordAdvice advisory;BlockedBy(gate,bindings)
+                    | FiniteDomainBlockedAdvised(gate,bindings,advisory) ->
+                        recordAdvice advisory;FiniteDomainBlocked(gate,bindings)
                     | other -> other
                 match expansion with
                 | Blocked gate ->
                     require (gate.Outcome="reject") "A blocked production must return an explicit rejection."
                     state <- {state with Rejections=state.Rejections @ [gate]}
-                | BlockedBy(gate,bindings) ->
-                    require (gate.Outcome="reject" && not bindings.IsEmpty && distinct bindings)
+                | BlockedBy(gate,bindings) | FiniteDomainBlocked(gate,bindings) ->
+                    let finite = match expansion with FiniteDomainBlocked _ -> true | _ -> false
+                    require (gate.Outcome="reject" && (finite || not bindings.IsEmpty) && distinct bindings)
                             "A local conflict requires rejection and nonempty distinct causal bindings."
                     let values = proof.Steps |> List.map (fun s -> s.Goal,s.Choice) |> Map.ofList
                     require (bindings |> List.forall (fun (goal,choice) -> Map.tryFind goal values=Some choice))
                             "Local conflict bindings must name decisions in the current proof."
                     let feedback =
                         {Scope=proof.Scope;EvidenceSha256=Export.sha256(Realization.json (gate,bindings))
-                         Reason=gate.Code;Parts=gate.Diagnostics;Bodies=[];Exact=true}
-                    let nogood = {Feedback=feedback;Bindings=bindings;Targets=bindings |> List.map fst;Focus=[]}
+                         Reason=gate.Code;Parts=gate.Diagnostics;Bodies=[];Exact=not finite
+                         Authority=if finite then "finite-domain" else "local-predicate"}
+                    let nogood = {Feedback=feedback;Bindings=bindings;Targets=bindings |> List.map fst;Focus=[];Node=nodeId proof}
                     state <- {state with Nogoods=(state.Nogoods @ [nogood] |> List.distinct)
                                          Rejections=state.Rejections @ [gate]}
                     facts <- knowledge state
@@ -633,7 +715,7 @@ module ConstructionSearch =
                     else
                         state <- {state with Pending=Some proof;SeenWitnesses=identity::state.SeenWitnesses;Status="awaiting-oracle"}
                         result <- Some witness
-                | BlockedByAdvised _ -> invalidOp "Scheduling advice was not normalized."
+                | BlockedByAdvised _ | FiniteDomainBlockedAdvised _ -> invalidOp "Scheduling advice was not normalized."
         if result.IsNone then
             let status =
                 if state.Frontier.IsEmpty && state.Deferred.IsEmpty then

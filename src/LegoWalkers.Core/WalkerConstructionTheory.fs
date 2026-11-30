@@ -4,7 +4,7 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v37"
+    let version = "walker-construction-theory-v38"
     let familyStatesPerSlice = 16
     let familyKinds =
         ["motor-shaft-and-facing";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"
@@ -670,8 +670,8 @@ module WalkerConstructionTheory =
                              Cost=float index;Value=targets;Introduces=[];Bonds=[]}))
                         (match placements with
                          | Error gate -> Error(Blocked gate)
-                         | Ok [] -> Error(Blocked {Gate="motion-space";Outcome="reject";Code="no-motion-clear-component-placement";
-                                                  Diagnostics=["No bounded stock-envelope target assignment avoids the complete reserved gait."]})
+                         | Ok [] -> Error(FiniteDomainBlocked({Gate="motion-space";Outcome="reject";Code="no-motion-clear-component-placement";
+                                                  Diagnostics=["No bounded stock-envelope target assignment avoids the complete reserved gait."]},[]))
                          | Ok placements -> resolve proof byGoal["targets"] "place-components-outside-reserved-gait" placements)
                         |> Result.bind (fun targets ->
                             let key = identity(source,targets)
@@ -827,9 +827,9 @@ module WalkerConstructionTheory =
                             if motorAdvice then
                                 let layout = bindings |> List.filter (fun (goal,_) ->
                                     List.contains goal ["motor-layout";"frame";"walking";"targets";"drive";"motor-mount"])
-                                Error(BlockedByAdvised(gate,bindings,
+                                Error(FiniteDomainBlockedAdvised(gate,bindings,
                                     {Bindings=layout;Reason="bounded-motor-support-pool-blocked"}))
-                            else Error(BlockedBy(gate,bindings))
+                            else Error(FiniteDomainBlocked(gate,bindings))
                         | None,Error gate -> Error(Blocked gate)
                         | None,Ok construction ->
                             if (physicalSteps |> List.map _.Goal |> Set.ofList)<>replayed then
@@ -892,7 +892,7 @@ module WalkerConstructionTheory =
             let conflicts = ConstructionSearch.conflictBindings expectedScope knowledge.Conflicts
             let outcome = expand proof knowledge
             match outcome with
-            | BlockedBy(gate,bindings) ->
+            | FiniteDomainBlocked(gate,bindings) ->
                 let kinds = proof.Goals |> List.map (fun goal -> goal.Id,goal.Kind) |> Map.ofList
                 let axles = proof.Steps |> List.filter (fun step -> kinds[step.Goal]="axle-stock")
                 let family = familyKey proof
@@ -922,7 +922,7 @@ module WalkerConstructionTheory =
                                     try
                                         counterfactualToken.ThrowIfCancellationRequested()
                                         Some(match expand {proof with Steps=steps} knowledge with
-                                             | BlockedBy(other,_) -> other.Code="bounded-support-domain-empty"
+                                             | FiniteDomainBlocked(other,_) -> other.Code="bounded-support-domain-empty"
                                              | _ -> false)
                                     with
                                     | :? OperationCanceledException as error when error.CancellationToken=cancellation.Token -> None
@@ -938,7 +938,7 @@ module WalkerConstructionTheory =
                     let clauses =
                         reduced::conflicts
                     let covered,checks = ConstructionSearch.minimizeCoveredConflict 256 reduced domains clauses
-                    BlockedBy({gate with Diagnostics=gate.Diagnostics @ [$"covered-conflict-checks={checks}"]},covered)
+                    FiniteDomainBlocked({gate with Diagnostics=gate.Diagnostics @ [$"covered-conflict-checks={checks}"]},covered)
             | _ -> outcome
 
     let expansionProgressObserved progress planner inspect request oracleScope =

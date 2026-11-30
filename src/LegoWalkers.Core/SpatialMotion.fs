@@ -29,11 +29,45 @@ type SpatialFrame = {
     Feet: Map<string, Vec3>
     MaxResidual: float
 }
+
+type SpatialInstanceId = private SpatialInstanceId of string
+type SpatialBodyId = private SpatialBodyId of string
+type SpatialTemplateId = private SpatialTemplateId of string
+type SpatialFootId = private SpatialFootId of string
+
+module SpatialInstanceId =
+    let ofString value = SpatialInstanceId value
+    let value (SpatialInstanceId value) = value
+module SpatialBodyId =
+    let ofString value = SpatialBodyId value
+    let value (SpatialBodyId value) = value
+module SpatialTemplateId =
+    let ofString value = SpatialTemplateId value
+    let value (SpatialTemplateId value) = value
+module SpatialFootId =
+    let ofString value = SpatialFootId value
+    let value (SpatialFootId value) = value
+
+type private BodyKey = { Instance: SpatialInstanceId; Body: SpatialBodyId }
+type private CompiledSpatialInstance = {
+    Id: SpatialInstanceId
+    Carrier: BodyKey
+    Mount: RigidTransform<InstanceSpace, BodySpace>
+    Source: SpatialBodyId
+    Ratio: float
+    Phase: float
+}
+type private CompiledSpatialFoot = {
+    Id: SpatialFootId
+    Owner: BodyKey
+    Position: Point3<BodySpace>
+}
 type CompiledSpatialMotion = private {
-    Program: SpatialProgram
-    Graphs: Map<string, CompiledMotion>
-    Programs: Map<string, MotionProgram>
-    Ordered: SpatialInstance list
+    Placement: RigidTransform<InstanceSpace, WorldSpace>
+    Graphs: Map<SpatialInstanceId, CompiledMotion>
+    Programs: Map<SpatialInstanceId, MotionProgram>
+    Ordered: CompiledSpatialInstance list
+    Feet: CompiledSpatialFoot list
 }
 
 /// Kinematic composition only. A bevel input is an obligation for the physical
@@ -43,22 +77,40 @@ module SpatialMotion =
     let identity : SpatialPose = { Origin = Vec3.zero; Rotation = Rotation.identity }
     let body instance id : SpatialBody = { Instance = instance; Body = id }
 
+    let private poseFromDto (pose: SpatialPose) : RigidTransform<'From, 'To> =
+        RigidTransform.create (LDrawGeometry.point pose.Origin) pose.Rotation
+
+    let private poseToDto (pose: RigidTransform<'From, 'To>) : SpatialPose =
+        { Origin = RigidTransform.origin pose |> LDrawGeometry.rawPoint
+          Rotation = RigidTransform.rotation pose }
+
+    /// Raw DTO compatibility adapter. The compiled solver uses frame-checked transforms.
     let compose (outer: SpatialPose) (inner: SpatialPose) : SpatialPose =
-        { Origin = Vec3.add outer.Origin (Rotation.apply outer.Rotation inner.Origin)
-          Rotation = {
-              X = Rotation.apply outer.Rotation inner.Rotation.X
-              Y = Rotation.apply outer.Rotation inner.Rotation.Y
-              Z = Rotation.apply outer.Rotation inner.Rotation.Z
-          } }
+        RigidTransform.compose
+            (poseFromDto outer : RigidTransform<InstanceSpace, WorldSpace>)
+            (poseFromDto inner : RigidTransform<BodySpace, InstanceSpace>)
+        |> poseToDto
 
     let transform (pose: SpatialPose) point =
-        Vec3.add pose.Origin (Rotation.apply pose.Rotation point)
+        RigidTransform.transformPoint
+            (poseFromDto pose : RigidTransform<BodySpace, WorldSpace>)
+            (LDrawGeometry.point point)
+        |> LDrawGeometry.rawPoint
 
     let private validPose (pose: SpatialPose) =
         Vec3.finite pose.Origin && Rotation.valid pose.Rotation
 
-    let private localPose (pose: MotionPose) : SpatialPose =
-        { Origin = pose.Origin; Rotation = Rotation.aroundZ pose.Angle }
+    let private localPose (pose: MotionPose) : RigidTransform<BodySpace, InstanceSpace> =
+        RigidTransform.create (LDrawGeometry.point pose.Origin) (Rotation.aroundZ pose.Angle)
+
+    let private bodyKey instance body : BodyKey =
+        { Instance = SpatialInstanceId.ofString instance; Body = SpatialBodyId.ofString body }
+
+    let private bodyKeyFromDto (reference: SpatialBody) =
+        bodyKey reference.Instance reference.Body
+
+    let private motionBody (frame: MotionFrame) (id: SpatialBodyId) =
+        frame.Poses[SpatialBodyId.value id]
 
     let private groundedPivot (program: MotionProgram) id =
         let sites = program.Bodies |> List.map (fun b -> b.Id, b) |> Map.ofList
@@ -151,52 +203,78 @@ module SpatialMotion =
             if not pending.IsEmpty then errors.Add "Spatial carrier dependencies must form a rooted acyclic hierarchy."
             if errors.Count > 0 then Error (List.ofSeq errors)
             else
-                let byTemplate = Map.ofSeq graphs
-                Ok { Program = program; Programs = programs; Ordered = List.ofSeq ordered
-                     Graphs = programs |> Map.map (fun id _ ->
-                         if id = root then byTemplate[root]
+                let byTemplate =
+                    graphs |> Seq.map (fun (id, graph) -> SpatialTemplateId.ofString id, graph) |> Map.ofSeq
+                let compiledGraphs =
+                    programs |> Map.toList |> List.map (fun (id, _) ->
+                        SpatialInstanceId.ofString id,
+                         if id = root then byTemplate[SpatialTemplateId.ofString root]
                          else
                              let instance = program.Instances |> List.find (fun i -> i.Id = id)
-                             byTemplate[instance.Template]) }
+                             byTemplate[SpatialTemplateId.ofString instance.Template])
+                    |> Map.ofList
+                Ok {
+                    Placement = poseFromDto program.Placement
+                    Programs = programs |> Map.toList |> List.map (fun (id, p) -> SpatialInstanceId.ofString id, p) |> Map.ofList
+                    Graphs = compiledGraphs
+                    Ordered = ordered |> Seq.map (fun i -> {
+                        Id = SpatialInstanceId.ofString i.Id
+                        Carrier = bodyKeyFromDto i.Carrier
+                        Mount = poseFromDto i.Mount
+                        Source = SpatialBodyId.ofString i.Input.Source.Body
+                        Ratio = i.Input.Ratio; Phase = i.Input.Phase
+                    }) |> Seq.toList
+                    Feet = program.Feet |> List.map (fun foot ->
+                        let p = programs[foot.Instance]
+                        let output = p.Feet |> List.find (fun f -> f.Id = foot.Foot)
+                        let owner = p.Bodies |> List.find (fun b -> b.Id = output.Port.Body)
+                        let site = owner.Sites |> List.find (fun s -> s.Id = output.Port.Site)
+                        { Id = SpatialFootId.ofString foot.Id
+                          Owner = bodyKey foot.Instance owner.Id
+                          Position = LDrawGeometry.point site.Position })
+                }
 
     let solve graph angle (previous: SpatialFrame option) =
         let expected = graph.Programs |> Map.keys |> Set.ofSeq
-        if previous |> Option.exists (fun f -> Set.ofSeq f.LocalFrames.Keys <> expected) then
+        if previous |> Option.exists (fun f -> f.LocalFrames.Keys |> Seq.map SpatialInstanceId.ofString |> Set.ofSeq <> expected) then
             Error "Previous spatial frame does not match this hierarchy."
         else
-            let mutable locals = Map.empty
-            let mutable poses = Map.empty
+            let mutable locals : Map<SpatialInstanceId, MotionFrame> = Map.empty
+            let mutable poses : Map<BodyKey, RigidTransform<BodySpace, WorldSpace>> = Map.empty
             let mutable failure = None
             let add id placement input =
-                let before = previous |> Option.map (fun f -> f.LocalFrames[id])
+                let before = previous |> Option.map (fun f -> f.LocalFrames[SpatialInstanceId.value id])
                 match Motion.solve graph.Graphs[id] input before with
-                | Error error -> failure <- Some $"{id}: {error}"
+                | Error error -> failure <- Some $"{SpatialInstanceId.value id}: {error}"
                 | Ok frame ->
                     locals <- locals.Add(id, frame)
                     for KeyValue(name, pose) in frame.Poses do
-                        poses <- poses.Add(body id name, compose placement (localPose pose))
-            add root graph.Program.Placement angle
+                        poses <- poses.Add({ Instance = id; Body = SpatialBodyId.ofString name },
+                                           RigidTransform.compose placement (localPose pose))
+            add (SpatialInstanceId.ofString root) graph.Placement angle
             for instance in graph.Ordered do
                 if failure.IsNone then
                     let parent = locals[instance.Carrier.Instance]
-                    let shaft = parent.Poses[instance.Input.Source.Body].Angle
-                    let carrier = parent.Poses[instance.Carrier.Body].Angle
+                    let shaft = (motionBody parent instance.Source).Angle
+                    let carrier = (motionBody parent instance.Carrier.Body).Angle
                     let input =
-                        instance.Input.Ratio*(shaft-carrier) + instance.Input.Phase
+                        instance.Ratio*(shaft-carrier) + instance.Phase
                         - graph.Programs[instance.Id].Motor.Phase
-                    add instance.Id (compose poses[instance.Carrier] instance.Mount) input
+                    add instance.Id (RigidTransform.compose poses[instance.Carrier] instance.Mount) input
             match failure with
             | Some error -> Error error
             | None ->
                 let feet =
-                    graph.Program.Feet |> List.map (fun foot ->
-                        let p = graph.Programs[foot.Instance]
-                        let output = p.Feet |> List.find (fun f -> f.Id = foot.Foot)
-                        let owner = p.Bodies |> List.find (fun b -> b.Id = output.Port.Body)
-                        let site = owner.Sites |> List.find (fun s -> s.Id = output.Port.Site)
-                        foot.Id, transform poses[body foot.Instance owner.Id] site.Position)
+                    graph.Feet |> List.map (fun foot ->
+                        SpatialFootId.value foot.Id,
+                        RigidTransform.transformPoint poses[foot.Owner] foot.Position |> LDrawGeometry.rawPoint)
                     |> Map.ofList
-                Ok { InputAngle = angle; LocalFrames = locals; Poses = poses; Feet = feet
+                let rawLocals = locals |> Map.toList |> List.map (fun (id, frame) -> SpatialInstanceId.value id, frame) |> Map.ofList
+                let rawPoses =
+                    poses |> Map.toList |> List.map (fun (key, pose) ->
+                        body (SpatialInstanceId.value key.Instance) (SpatialBodyId.value key.Body), poseToDto pose)
+                    |> Map.ofList
+                Ok { InputAngle = angle; LocalFrames = rawLocals; Poses = rawPoses; Feet = feet
                      MaxResidual = locals.Values |> Seq.map _.MaxResidual |> Seq.max }
 
     let sample graph angles =

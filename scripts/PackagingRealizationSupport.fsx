@@ -87,6 +87,7 @@ let readRequest (inputPath: string) (planPath: string) (planId: string) (output:
                Gears=placements |> List.filter (fun p -> (Catalog.gearTeeth p.Part).IsSome) |> List.map (fun p -> massParts[p.Id],p)
                Axles=placements |> List.filter (fun p -> (Catalog.get p.Part).Connector=Some Axle) |> List.map (fun p -> massParts[p.Id],p)}
         ObsoletePartIds=input.GetProperty("removedLegacyIds") |> parse<string list>
+        GroundClearance=None;FootConstructionGates=[];Balance=None
     }
     request,driveId,text "programSha256" masses,text "realizationSha256" masses
 
@@ -106,20 +107,11 @@ let repair (parent: string) (feedbackPath: string) (output: string) limit =
     let screened = Realization.screen program 72 |> Result.defaultWith (Realization.json >> invalidOp)
     let expected = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> invalidOp)
     if screened.Program<>expected.Program then invalidArg "parent" "Repair parent differs from the frozen packaging motion."
-    let realized = WalkerRealization.readGenome (Path.Combine(parent,"realization.json"))
-                   |> WalkerRealization.compile screened |> Result.defaultWith (Realization.json >> invalidOp)
+    let genome = WalkerRealization.readGenome (Path.Combine(parent,"realization.json"))
     use metadataDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(parent,"packaging-construction.json")))
     let metadata = metadataDoc.RootElement
-    let construction = {
-        Screened=screened;Realized=realized
-        AddedPartIds=metadata.GetProperty("addedPartIds") |> parse<string list>
-        RetainedFramePartIds=metadata.GetProperty("retainedFramePartIds") |> parse<string list>
-        RemovedPartIds=metadata.GetProperty("removedPartIds") |> parse<string list>
-        Derivation=metadata.GetProperty("derivation") |> parse<string list>
-        Clearance=metadata.GetProperty("movingClearance") |> parse<WalkerClearanceReport>
-    }
     let feedback = WalkerConstruction.readFeedback feedbackPath
-    let repairs = WalkerPackaging.repair request construction feedback limit
+    let repairs = WalkerPackaging.repairExported request genome feedback limit
     let attempts =
         if repairs.IsEmpty then
             [{Orientation=0;Construction=None;Gates=[{Gate="packaging-realization";Outcome="reject";Code="repair-search-exhausted";

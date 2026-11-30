@@ -1052,13 +1052,13 @@ module WalkerPackaging =
                          Diagnostics=["Complete compiler-accepted assembly; exact reconstruction and load checks remain mandatory."]}]}
             | Error gate -> {Orientation=orientation;Construction=None;Gates=[gate]}]
 
-    let repair (request: WalkerPackagingRequest) (construction: WalkerPackagingConstruction)
-               (feedback: WalkerConstructionFeedback) limit =
+    let private repairedRealizations (request: WalkerPackagingRequest) (screened: ScreenedMotion)
+                                     (parent: RealizedWalker) (feedback: WalkerConstructionFeedback) limit =
         if limit<1 || limit>32 then invalidArg "limit" "Packaging repair permits one to 32 construction alternatives."
-        let parts = construction.Realized.Assembly.Parts |> List.map _.Id |> Set.ofList
+        let parts = parent.Assembly.Parts |> List.map _.Id |> Set.ofList
         if feedback.Parts.IsEmpty || feedback.Parts |> List.exists (parts.Contains >> not) then
             invalidArg "feedback" "Repair feedback must identify existing assembly parts."
-        let choices = WalkerConstruction.repairs construction.Screened construction.Realized.Genome feedback limit
+        let choices = WalkerConstruction.repairs screened parent.Genome feedback limit
         let targetFits (genome: WalkerGenome) =
             let all = genome.Bodies |> List.collect _.Parts |> List.map (fun p -> p.Id,p) |> Map.ofList
             request.Targets |> List.forall (fun target ->
@@ -1071,12 +1071,35 @@ module WalkerPackaging =
                     && abs delta.Z<=target.ToleranceLdu.Z+1e-6)
         choices |> List.filter (fun choice -> targetFits choice.Genome)
         |> List.choose (fun choice ->
-            match WalkerRealization.compile construction.Screened choice.Genome with
+            match WalkerRealization.compile screened choice.Genome with
             | Error _ -> None
             | Ok realized ->
-                let geometry = Realization.screenAssemblyGeometry construction.Screened realized.Assembly
-                if geometry.Outcome="reject" || not((groundConflicts request construction.Screened realized.Genome).IsEmpty) then None
+                let geometry = Realization.screenAssemblyGeometry screened realized.Assembly
+                if geometry.Outcome="reject" || not((groundConflicts request screened realized.Genome).IsEmpty) then None
                 else
-                    let _,clearance = WalkerClearance.inspect construction.Screened realized.Genome
-                    Some {construction with WitnessRealized=realized;WitnessClearance=clearance
-                                            WitnessDerivation=construction.Derivation @ [$"Feedback({feedback.Kind}) -> {choice.Motif}"]})
+                    let _,clearance = WalkerClearance.inspect screened realized.Genome
+                    Some(realized,clearance,choice.Motif))
+
+    let repair request (construction: WalkerPackagingConstruction) feedback limit =
+        repairedRealizations request construction.Screened construction.Realized feedback limit
+        |> List.map (fun (realized,clearance,motif) ->
+            {construction with WitnessRealized=realized;WitnessClearance=clearance
+                               WitnessDerivation=construction.Derivation @ [$"Feedback({feedback.Kind}) -> {motif}"]})
+
+    let repairExported (request: WalkerPackagingRequest) genome feedback limit =
+        validate request |> Result.defaultWith (Realization.json >> invalidArg "request")
+        let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> invalidArg "request")
+        let parent = WalkerRealization.compile screened genome |> Result.defaultWith (Realization.json >> invalidArg "parent")
+        let sourceParts =
+            (request.Source.Bodies |> List.collect _.Parts) @ request.Source.Mounts
+            @ (request.Source.Connections |> List.map _.Placement)
+            |> List.map _.Id |> Set.ofList
+        let frame,_ = scaffold request
+        repairedRealizations request screened parent feedback limit
+        |> List.map (fun (realized,clearance,motif) ->
+            let parts = realized.Assembly.Parts |> List.map _.Id |> Set.ofList
+            {WitnessScreened=screened;WitnessRealized=realized;WitnessClearance=clearance
+             WitnessAddedPartIds=Set.difference parts sourceParts |> Set.toList
+             WitnessRemovedPartIds=Set.difference sourceParts parts |> Set.toList
+             WitnessRetainedFramePartIds=frame |> List.map _.Id |> List.filter parts.Contains
+             WitnessDerivation=[$"ExportedRepairParent({parent.AssemblyId})";$"Feedback({feedback.Kind}) -> {motif}"]})

@@ -40,6 +40,25 @@ state, visibility recovery and solved-3D-coordinate cases in
 `tests/javascript/motion-diagrams.test.cjs`. These expectations need separate
 investigation; they are not suppressed or relabeled as passing tests.
 
+## Spatial composition typing boundary
+
+The compiled `SpatialMotion` hierarchy uses measured LDraw lengths, distinct
+points/displacements, and body-local → instance-local → world transforms.
+Its graph, body-pose and foot-output lookups use distinct opaque instance,
+template, body and output identity types. Raw `SpatialProgram`, `SpatialFrame`,
+`SpatialPose`, `Vec3` and string IDs remain compatibility DTOs; conversion
+declares their units and ownership, rather than proving the declarations true.
+Legacy raw `SpatialMotion.compose` and `transform` remain explicit adapters.
+
+`SpatialMotionTests` covers compile rejection for wrong units, coordinate
+spaces, point/vector confusion, reversed transform composition and identity
+kinds. Nested, rotated/translated hierarchies are compared exactly with the
+previous arithmetic; strict JSON round trips retain DTO property names and
+numeric values. Frame markers distinguish ownership categories, not individual
+runtime bodies or instances; hierarchy validation still owns those checks.
+This does not migrate planar `Motion` internals, balance/layout/clearance
+coordinates, part/choice/protocol identities, or all other string-ID consumers.
+
 ## Construction limits, separate from test results
 
 - The longer four-bar source lowers through the current ground-aware constructor,

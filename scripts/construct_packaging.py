@@ -274,7 +274,7 @@ def run(combined, output, library, dotnet, max_checks=4, *, proof_search=False, 
             "A bounded failure is not proof that the abstract plan is impossible.",
             "Realization retains the source rails, bridges and structural grounded-link anchors; new mounts and bearing brackets are constructed stock parts.",
             "Declared motion/target constraints are not bypassed by repairs; exact reconstruction, mass and collision gates remain authoritative.",
-            ("Scoped exact-witness nogoods guide resumable dependency backtracking; frontier/state limits are not impossibility proofs."
+            ("Scoped exact-witness and local-predicate conflicts guide backtracking; finite-pool rejection is repair advice, not a global pruning clause. Frontier/state limits are not impossibility proofs."
              if proof_search else "Only one feedback generation is explored per initial construction; all checks share one fixed budget."),
             "The first construction from each selected layout precedes feedback checks, so one layout cannot monopolize the comparison budget.",
             "No live pipeline activation, contribution or dynamics authorization has occurred.",

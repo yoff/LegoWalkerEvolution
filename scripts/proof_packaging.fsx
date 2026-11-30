@@ -60,7 +60,7 @@ let resume path verdictPath output oracleScope =
         invalidArg "checkpoint" "Construction theory, frozen request or oracle scope changed."
     if checkpoint.State.Pending.IsNone then invalidArg "checkpoint" "No candidate is awaiting feedback."
     let replay = WalkerConstructionTheory.expansion checkpoint.Request oracleScope
-    match replay checkpoint.State.Pending.Value checkpoint.State.Nogoods with
+    match replay checkpoint.State.Pending.Value (ConstructionSearch.knowledge checkpoint.State) with
     | Built(_,construction) when construction.Realized.AssemblyId=checkpoint.PendingAssemblyId
                                  && construction.Realized.GenotypeId=checkpoint.PendingGenotypeId -> ()
     | _ -> invalidArg "checkpoint" "Pending proof does not reconstruct its bound physical witness."
@@ -86,7 +86,9 @@ let resume path verdictPath output oracleScope =
                || text "partsDependencySha256" preservation<>text "partsDependencySha256" connectivity then
                 invalidArg "verdict" "Joint preservation must pass for the same frozen assembly and parts library."
             let joints = preservation.GetProperty("verifiedGoals") |> parse<string list>
-            let state,proof = ConstructionSearch.acceptVerified (digest evidencePath) ("oracle"::(verified @ joints)) checkpoint.State
+            let checkedObligations =
+                ConstructionSearch.verifyExternal (digest evidencePath) ("oracle"::(verified @ joints)) checkpoint.State
+            let state,proof = ConstructionSearch.acceptChecked checkedObligations checkpoint.State
             state,Some proof
         | "rejected" ->
             let mutable hints = Unchecked.defaultof<JsonElement>
@@ -95,7 +97,7 @@ let resume path verdictPath output oracleScope =
                     text "kind" hints,hints.GetProperty("parts") |> parse<string list>,hints.GetProperty("bodies") |> parse<string list>
                 else "rejected-without-repair-hints",[],[]
             let feedback = {Scope=checkpoint.State.Scope;EvidenceSha256=digest evidencePath
-                            Reason=kind;Parts=parts;Bodies=bodies;Exact=true}
+                            Reason=kind;Parts=parts;Bodies=bodies;Exact=true;Authority="exact-witness"}
             ConstructionSearch.reject feedback checkpoint.State,None
         | status -> invalidArg "verdict" $"Not an exact offline gate verdict: {status}."
     run output {checkpoint with State=state}

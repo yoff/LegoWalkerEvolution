@@ -15,7 +15,7 @@ POLICY = {
     "version": "motion-first-carry-forward-v8",
     "samples": 96, "groundClearanceLdu": 8,
     "packagingVersion": "packaging-realization-v29",
-    "theoryVersion": "walker-construction-theory-v37",
+    "theoryVersion": "walker-construction-theory-v38",
     "constraintSolver": "z3-finite-construction-v2; required and frozen with the campaign compiler",
     "footClearance": "Validated one/two-plate stacks on aligned 3701 ankle bricks use nonpenetration checks; all other non-contact parts retain the requested margin.",
     "scaffold": "Bounded backbone relocations with stock routes to retained walking interfaces; original frame remains an alternative. Exact whole-chassis connectivity remains mandatory.",

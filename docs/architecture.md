@@ -157,7 +157,8 @@ do not establish those facts by themselves.
 
 | Boundary owner | Local contract | Not established |
 | --- | --- | --- |
-| `ConstructionSearch` | Validate checkpoint scope; separate repair advice from learned pruning capabilities. | Truth of supplied checkpoint evidence. |
+| `ConstructionSearch` | Validate checkpoint evidence roles; separate repair advice, finite rejection, scoped pruning and checked external obligations. | Truth of supplied checkpoint evidence or global physical impossibility. |
+| `Geometry` / compiled `SpatialMotion` | Keep LDU points, displacements, frame transforms and spatial ID kinds distinct during composition. | Truth of raw DTO units or distinctions between individual runtime frames. |
 | `ConstructionConstraints` | Consume scope-matched learned conflicts in finite-domain solving. | Continuous geometry or external admission. |
 | `WalkerPackaging` | Only owning build/repair validators construct a read-only construction witness. | Independent reconstruction or walking fitness. |
 | `Archive` / `trial_accounting.py` | Bind reservations, ownership and legal transitions transactionally. | Atomicity with filesystem publication. |
@@ -257,22 +258,44 @@ protocols retain their original compatibility rules.
 ### Typed construction knowledge and owned witnesses
 
 Checkpoint records remain editable interchange data. `ConstructionSearch.knowledge`
-validates their scope, evidence references and binding shape before exposing
-separate repair hints and opaque `ConstructionScopedConflict` values. Repair hints
-have no `Exact` flag and cannot be passed as learned conflicts to the solver.
+validates their scope, evidence references, originating node, binding shape and
+explicit authority before exposing separate repair hints, opaque
+`ConstructionFiniteRejection` values and opaque `ConstructionScopedConflict`
+values. Repair hints and finite rejections cannot be passed as learned conflicts
+to the solver.
 Search and solver consumption check the owning request/oracle scope. Construction
 memoization includes the learned clauses as well as repair advice.
 
-This boundary validates provenance shape, not the physical truth or causal
-sufficiency of supplied checkpoint claims. Exact local witness rejection,
-finite-domain rejection and verified external admission are not yet separate
-end-to-end proof types.
+The checkpoint discriminator distinguishes `repair-advice`, `exact-witness`,
+`local-predicate` and `finite-domain`. The retained `Exact` compatibility field
+must agree with that authority. External rejection records the entire failed
+witness; only a separately asserted local predicate can supply a smaller causal
+clause. Finite support-pool failure, including finite counterfactual reduction,
+retains repair/scheduling information but does not become a global pruning clause.
+The finite solver can still prune against its registered domains; its observation
+is explicitly finite-domain evidence, not a local physical impossibility proof.
+
+`verifyExternal` requires every remaining external goal and issues opaque
+`ConstructionVerifiedObligations`. `acceptChecked` checks the same scope and
+complete pending-proof fingerprint before discharging those goals. The legacy
+`acceptVerified` API delegates through that owner. The offline proof adapter
+checks the hashed oracle report and uses the checked-value path.
+
+This boundary validates provenance shape and use, not the physical truth or causal
+sufficiency of supplied checkpoint claims. Theory v38 / obligation-search v13
+intentionally require the new checkpoint metadata: ambiguous old claims are not
+silently promoted. Historical checkpoints retain their frozen compiler/schema;
+there is no automatic conversion or relabeling of their scientific evidence.
 
 `WalkerPackagingConstruction` has a private representation and seven public
 read-only properties. Existing build/repair validators alone create or update it;
 callers cannot replace its realization by record copy-update or deserialize JSON
 directly into a witness. Public serialized property names remain unchanged.
 A construction witness still owes independent admission and measured dynamics.
+Offline repair reloads a genome through `repairExported`, recompiles it and runs
+the same target, geometry and ground checks as owned repair before issuing new
+witnesses. Display metadata is derived from the repaired assembly rather than
+deserialized into an owned witness; this does not admit or contribute a founder.
 
 Python theory/packaging version expectations have one metadata owner,
 `motion_carry.POLICY`; discovery derives its declarations from that owner.
@@ -294,9 +317,27 @@ values remain unchanged, including strict CLI deserialization. Serialized
 kilogram labels are still trusted unit declarations, not proof of truthful
 measurements. Existing positivity, finite-number and mass-budget checks remain
 mandatory; only finite-number inspection explicitly unwraps a measured mass.
-Geometry vectors, coordinate frames and the exploratory standalone planners
+Planar/balance/layout/clearance vectors and exploratory standalone planners
 remain unmeasured. This is a mass boundary, not complete dimensional analysis
 or an opaque validated balance-model type.
+
+### Compiled spatial geometry and identities
+
+`Geometry` supplies the `ldu` measure, opaque `Point3<'Space>` and
+`Displacement3<'Space>`, and directional `RigidTransform<'From,'To>`.
+`BodySpace`, `InstanceSpace` and `WorldSpace` distinguish coordinate categories;
+point translation, point difference and transform composition retain those
+types. `LDrawGeometry.point/rawPoint` and private spatial-pose adapters are
+explicit DTO boundaries.
+
+Compiled spatial composition uses nominal `SpatialInstanceId`, `SpatialBodyId`,
+`SpatialTemplateId` and `SpatialFootId` keys for template/instance graph lookup,
+ordered carrier mounts, body-pose composition, shaft/carrier lookup and foot
+transformation/output. Existing public JSON, raw `Vec3`/`SpatialPose` DTOs and
+the `SpatialMotion.compose/transform` compatibility APIs retain their shape,
+arithmetic and ordering. These types prevent category errors in migrated F#
+paths; they do not prove truthful imported units, create per-instance frame
+types, or migrate the remaining planar and construction geometry.
 
 ### Pipeline projection: lifecycle, activity and geometry authority
 
@@ -533,17 +574,20 @@ validated Python value. The remaining work is tracked by architectural boundary:
    admission has an archive-owned checked reservation capability. Fresh,
    recovered and reused completed observations now have a separate owned
    validation boundary with explicit current-protocol and historical contracts.
-3. **Evidence distinctions (learning boundary complete; proof classification open):**
-   repair advice and opaque scoped learned
-   conflicts are separate before search/solver consumption. Continue separating
-   finite-domain rejection, exact witness rejection and verified external
-   obligations; checkpoint truth remains a trusted input.
-4. **Identities, scopes and units (construction versions and masses complete; geometry typing open):**
+3. **Evidence distinctions (complete for the current construction boundary):**
+   repair advice, finite-domain rejection, exact-witness/local-predicate pruning
+   and checked external obligations have distinct owned consumers. Bounded
+   support-pool exhaustion no longer becomes a global learned clause. Checkpoint
+   claims remain trusted inputs, not proofs of physical truth or completeness.
+4. **Identities, scopes and units (construction versions, masses and compiled spatial slice complete; broader migration open):**
    learned conflicts are scope-bound
    and scientific identities are namespaced. Python construction-version metadata
    has one owner and a checked compiled boundary; balance-model masses use
-   kilograms in checked F# code. Body/part/choice/protocol IDs, geometry units and
-   coordinate spaces still need distinct types.
+   kilograms in checked F# code. Compiled spatial composition now uses measured
+   points/displacements, directional frame transforms and nominal spatial
+   instance/body/template/foot IDs. Planar/balance/layout/clearance geometry,
+   part/choice/protocol IDs, remaining string consumers and per-runtime-instance
+   frames still need migration.
 5. **Trial state and ownership (transactional accounting complete; filesystem recovery open):**
    typed outcomes, ownership claims and
    SQLite constraints centralize reservation, promotion, interruption, retry and

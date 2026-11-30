@@ -15,7 +15,8 @@ module ConstructionSearchTests =
     let private seed goals = ConstructionSearch.create "frozen-request-oracle" goals 64 16
     let private verdict exact =
         {Scope="frozen-request-oracle";EvidenceSha256="frozen-evidence";Reason="rigid-body-partition"
-         Parts=["axle-part"];Bodies=["output"];Exact=exact}
+         Parts=["axle-part"];Bodies=["output"];Exact=exact
+         Authority=if exact then "exact-witness" else "repair-advice"}
     let private expansion (proof: ConstructionProof) _ =
         let values = proof.Steps |> List.map (fun s -> s.Goal,s.Choice) |> Map.ofList
         if not(values.ContainsKey "frame") then
@@ -240,6 +241,7 @@ module ConstructionSearchTests =
         Assert.Single hard.RepairHints |> ignore
         let conflict = Assert.Single hard.Conflicts
         Assert.Equal(pending.Scope,conflict.Scope)
+        Assert.Equal(ExactWitnessRejection,conflict.Kind)
         Assert.Equal<(string * string) list>(
             pending.Pending.Value.Steps |> List.map (fun step -> step.Goal,step.Choice),conflict.Bindings)
         Assert.Throws<ArgumentException>(fun () ->
@@ -254,6 +256,9 @@ module ConstructionSearchTests =
             let malformed =
                 [{original with Feedback={original.Feedback with Scope="another-oracle"}}
                  {original with Feedback={original.Feedback with EvidenceSha256=""}}
+                 {original with Feedback={original.Feedback with Authority=if exact then "finite-domain" else "exact-witness"}}
+                 {original with Feedback={original.Feedback with Authority="unknown"}}
+                 {original with Node=""}
                  {original with Bindings=[]}
                  {original with Bindings=["axle","long";"axle","short"]}
                  {original with Targets=["unrecorded-goal"]}
@@ -270,6 +275,9 @@ module ConstructionSearchTests =
     [<InlineData("let weaken (conflict: ConstructionScopedConflict) = { conflict with ConflictBindings=[] }", "FS1093")>]
     [<InlineData("let misuse (solver: Z3ConstructionSolver) (proof: ConstructionProof) (problem: ConstructionJointProblem) (advice: ConstructionAdvisory list) = solver.Plan(proof,advice,problem)", "FS0001")>]
     [<InlineData("let misuse (solver: Z3ConstructionSolver) (proof: ConstructionProof) (problem: ConstructionJointProblem) (hints: ConstructionRepairHint list) = solver.Plan(proof,hints,problem)", "FS0001")>]
+    [<InlineData("let misuse (solver: Z3ConstructionSolver) (proof: ConstructionProof) (problem: ConstructionJointProblem) (facts: ConstructionFiniteRejection list) = solver.Plan(proof,facts,problem)", "FS0001")>]
+    [<InlineData("let misuse (state: ConstructionSearchState) = ConstructionSearch.acceptChecked \"evidence\" state", "FS0001")>]
+    [<InlineData("let forge (evidence: ConstructionVerifiedObligations) = { evidence with VerifiedGoals=[] }", "FS1093")>]
     [<InlineData("let forged: WalkerPackagingConstruction = { WitnessScreened=Unchecked.defaultof<_>; WitnessRealized=Unchecked.defaultof<_>; WitnessAddedPartIds=[]; WitnessRetainedFramePartIds=[]; WitnessRemovedPartIds=[]; WitnessDerivation=[]; WitnessClearance=Unchecked.defaultof<_> }", "FS1093")>]
     [<InlineData("let replace (witness: WalkerPackagingConstruction) (realized: RealizedWalker) = { witness with WitnessRealized=realized }", "FS1093")>]
     [<InlineData("let append (domain: BoundedCandidates<int>) = { domain with SelectedCandidates=[] }", "FS1093")>]
@@ -418,10 +426,18 @@ module ConstructionSearchTests =
         let check _ (proof: ConstructionProof) =
             if proof.Steps |> List.exists (fun step -> step.Choice="blocked") then Inconsistent ["frame","blocked"]
             else Consistent
-        let state,witness = ConstructionSearch.nextObservedWithConstraints (Some check) (fun _ _ _ -> ()) expand initial
+        let mutable observed = []
+        let observe _ _ outcome =
+            match outcome with
+            | Some(FiniteDomainBlocked(gate,bindings)) -> observed <- (gate.Code,bindings)::observed
+            | Some(Blocked _) | Some(BlockedBy _) -> failwith "Finite solver rejection was promoted to a local predicate."
+            | _ -> ()
+        let state,witness = ConstructionSearch.nextObservedWithConstraints (Some check) observe expand initial
         Assert.True(witness.IsSome)
         Assert.Equal<string list>(["clear"],expanded)
         Assert.Equal(1,state.ConstraintPruned)
+        Assert.Equal<string * (string * string) list>(("bounded-domain-inconsistent",["frame","blocked"]),Assert.Single observed)
+        Assert.Empty state.Nogoods
         let invalidCheck _ _ = Inconsistent ["frame","not-an-assumption"]
         Assert.Throws<ArgumentException>(fun () ->
             ConstructionSearch.nextObservedWithConstraints (Some invalidCheck) (fun _ _ _ -> ()) expand initial |> ignore) |> ignore
@@ -486,6 +502,7 @@ module ConstructionSearchTests =
         Assert.Equal("clear",witness.Value.Steps.Head.Choice)
         Assert.Equal(3,state.Pruned)
         Assert.Equal<(string * string) list>(["layout","blocked"],state.Nogoods.Head.Bindings)
+        Assert.Equal(LocalPredicateRejection,(ConstructionSearch.knowledge state).Conflicts.Head.Kind)
         let options = JsonSerializerOptions(PropertyNamingPolicy=JsonNamingPolicy.CamelCase)
         let checkpoint = JsonSerializer.Deserialize<ConstructionSearchState>(Realization.json state,options)
         Assert.Equal<ConstructionNogood list>(state.Nogoods,checkpoint.Nogoods)
@@ -493,6 +510,60 @@ module ConstructionSearchTests =
             ConstructionSearch.next (fun _ _ ->
                 BlockedBy({Gate="support";Outcome="reject";Code="bad";Diagnostics=[]},["layout","unknown"])) initial
             |> ignore) |> ignore
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``finite pool rejection cannot become a hard clause excluding an unseen sibling`` advised =
+        let initial = seed [goal "layout" [] false;goal "support" ["layout"] false;goal "oracle" [] true]
+        let mutable rejectedNode = ""
+        let expand (proof: ConstructionProof) _ =
+            let values = proof.Steps |> List.map (fun step -> step.Goal,step.Choice) |> Map.ofList
+            if not(values.ContainsKey "layout") then
+                Branch("layout",[choice "layout" "same" [] [] [] []])
+            elif not(values.ContainsKey "support") then
+                Branch("support",["a-bounded";"b-unseen"] |> List.map (fun value ->
+                    choice "support" value ["layout"] [] [] []))
+            elif values["support"]="a-bounded" then
+                rejectedNode <- ConstructionSearch.nodeId proof
+                let gate = {Gate="support";Outcome="reject";Code="bounded-pool-empty";Diagnostics=[]}
+                if advised then
+                    FiniteDomainBlockedAdvised(gate,["layout","same"],{Bindings=["layout","same"];Reason="yield-pool"})
+                else FiniteDomainBlocked(gate,["layout","same"])
+            else Built("unseen-sibling",proof)
+        let state,witness = ConstructionSearch.next expand initial
+        Assert.True witness.IsSome
+        Assert.Equal("b-unseen",witness.Value.Steps[1].Choice)
+        Assert.Equal(0,state.Pruned)
+        let options = JsonSerializerOptions(PropertyNamingPolicy=JsonNamingPolicy.CamelCase)
+        let restored = JsonSerializer.Deserialize<ConstructionSearchState>(Realization.json state,options)
+        let facts = ConstructionSearch.knowledge restored
+        Assert.Empty facts.Conflicts
+        Assert.Single facts.RepairHints |> ignore
+        let finite = Assert.Single facts.BoundedRejections
+        Assert.Equal(initial.Scope,finite.Scope)
+        Assert.Equal(rejectedNode,finite.Node)
+        Assert.Equal<(string * string) list>(["layout","same"],finite.Bindings)
+        Assert.False(restored.Nogoods.Head.Feedback.Exact)
+        Assert.Equal((if advised then 1 else 0),restored.Advisories.Length)
+
+    [<Fact>]
+    let ``checked external obligations remain bound to the complete pending proof`` () =
+        let pending,_ = ConstructionSearch.next expansion (fixture ())
+        let verified = ConstructionSearch.verifyExternal "exact-evidence" ["oracle"] pending
+        let proof = pending.Pending.Value
+        let changed = {proof with Steps={proof.Steps.Head with Cost=1.0}::proof.Steps.Tail}
+        Assert.Equal(ConstructionSearch.nodeId proof,ConstructionSearch.nodeId changed)
+        Assert.Throws<ArgumentException>(fun () ->
+            ConstructionSearch.acceptChecked verified {pending with Pending=Some changed} |> ignore) |> ignore
+        Assert.Throws<ArgumentException>(fun () ->
+            ConstructionSearch.acceptChecked verified {pending with Scope="another-scope"} |> ignore) |> ignore
+        Assert.Throws<ArgumentException>(fun () ->
+            ConstructionSearch.acceptChecked verified {pending with Pending=None} |> ignore) |> ignore
+        let accepted,certified = ConstructionSearch.acceptChecked verified pending
+        Assert.Equal("oracle-accepted",accepted.Status)
+        Assert.Empty(ConstructionSearch.openGoals certified)
+        Assert.Equal("exact-evidence",(List.last certified.Steps).Choice)
 
     [<Fact>]
     let ``checkpoint roundtrip reproduces continuation and bound accounting`` () =

@@ -1,6 +1,10 @@
 module LegoWalkers.SpatialMotionTests
 
 open System
+open System.Diagnostics
+open System.IO
+open System.Text.Json
+open System.Text.Json.Serialization
 open LegoWalkers
 open LegoWalkers.Spatial
 open Xunit
@@ -162,3 +166,125 @@ let ``nested moving frames are sorted by dependency and cyclic carriers are reje
     match SpatialMotion.compile { nested with Instances = [inner; cyclic] } with
     | Ok _ -> failwith "Cyclic carrier hierarchy was accepted."
     | Error errors -> Assert.Contains(errors, fun e -> e.Contains "acyclic hierarchy")
+
+[<Fact>]
+let ``typed nested geometry preserves raw arithmetic and public DTO serialization`` () =
+    let p = example ()
+    let outer = { p.Instances.Head with Id = "outer"; Template = "yaw" }
+    let inner = {
+        p.Instances.Head with
+            Id = "inner"
+            Carrier = SpatialMotion.body "outer" "rocker"
+            Input = { p.Instances.Head.Input with Source = SpatialMotion.body "outer" "hip-shaft" }
+    }
+    let p = {
+        p with
+            Placement = { Origin = Vec3.create 12.5 -37.25 14; Rotation = Rotation.aroundZ 0.73 }
+            Templates = p.Templates @ [{ Id = "yaw"; Program = p.Root }]
+            Instances = [inner; outer]
+            Feet = [{ Id = "toe"; Instance = "inner"; Foot = "toe" }]
+    }
+    let rawCompose (a: SpatialPose) (b: SpatialPose) : SpatialPose =
+        { Origin = Vec3.add a.Origin (Rotation.apply a.Rotation b.Origin)
+          Rotation = {
+              X = Rotation.apply a.Rotation b.Rotation.X
+              Y = Rotation.apply a.Rotation b.Rotation.Y
+              Z = Rotation.apply a.Rotation b.Rotation.Z
+          } }
+    let rawTransform (pose: SpatialPose) point =
+        Vec3.add pose.Origin (Rotation.apply pose.Rotation point)
+    let graph = compiled p
+    for angle in [0.5; 0.9; 1.6] do
+        let frame = SpatialMotion.solve graph angle None |> Result.defaultWith failwith
+        let mutable expected : Map<SpatialBody, SpatialPose> = Map.empty
+        for id, placement in [
+            "root", None
+            "outer", Some outer
+            "inner", Some inner
+        ] do
+            let placement =
+                match placement with
+                | None -> p.Placement
+                | Some instance -> rawCompose expected[instance.Carrier] instance.Mount
+            for KeyValue(name, local) in frame.LocalFrames[id].Poses do
+                let pose = { Origin = local.Origin; Rotation = Rotation.aroundZ local.Angle }
+                expected <- expected.Add(SpatialMotion.body id name, rawCompose placement pose)
+        Assert.Equal<Map<SpatialBody, SpatialPose>>(expected, frame.Poses)
+        let toe = (crank 40).Bodies |> List.find (fun b -> b.Id = "crank") |> _.Sites |> List.find (fun s -> s.Id = "toe")
+        Assert.Equal<Vec3>(rawTransform expected[SpatialMotion.body "inner" "crank"] toe.Position, frame.Feet["toe"])
+        Assert.Equal<string list>(["inner"; "outer"; "root"], frame.LocalFrames.Keys |> Seq.toList)
+    let options = JsonSerializerOptions(
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)
+    let json = JsonSerializer.Serialize(p, options)
+    Assert.Equal<SpatialProgram>(p, JsonSerializer.Deserialize<SpatialProgram>(json, options))
+    use document = JsonDocument.Parse json
+    Assert.Equal("""{"origin":{"x":12.5,"y":-37.25,"z":14},"rotation":""" +
+                 JsonSerializer.Serialize(p.Placement.Rotation, options) + "}",
+                 document.RootElement.GetProperty("placement").GetRawText())
+    Assert.Equal("""{"instance":"outer","body":"rocker"}""",
+                 (document.RootElement.GetProperty("instances")[0]).GetProperty("carrier").GetRawText())
+
+[<Fact>]
+let ``translation affects points but not measured displacement vectors`` () =
+    let transform : RigidTransform<BodySpace, WorldSpace> =
+        RigidTransform.create (Point3.create 10.0<ldu> 20.0<ldu> 30.0<ldu>) (Rotation.aroundZ (Math.PI/2.0))
+    let a : Point3<BodySpace> = Point3.create 3.0<ldu> 4.0<ldu> 0.0<ldu>
+    let b : Point3<BodySpace> = Point3.create 0.0<ldu> 0.0<ldu> 0.0<ldu>
+    let vector = RigidTransform.transformDisplacement transform (Point3.difference a b)
+    Assert.Equal(5.0, float (Displacement3.length vector), 12)
+    let point = RigidTransform.transformPoint transform a |> LDrawGeometry.rawPoint
+    Assert.Equal(6.0, point.X, 12)
+    Assert.Equal(23.0, point.Y, 12)
+    Assert.Equal(30.0, point.Z, 12)
+
+let private compileGeometry source =
+    let root = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__, "../.."))
+    let start = ProcessStartInfo(Path.Combine(root, ".tools/dotnet/dotnet"))
+    start.WorkingDirectory <- root
+    for argument in ["fsi"; "--nologo"; "--readline-"] do start.ArgumentList.Add argument
+    start.RedirectStandardInput <- true
+    start.RedirectStandardOutput <- true
+    start.RedirectStandardError <- true
+    start.UseShellExecute <- false
+    use compiler = Process.Start start
+    let output = compiler.StandardOutput.ReadToEndAsync()
+    let errors = compiler.StandardError.ReadToEndAsync()
+    compiler.StandardInput.WriteLine($"#r @\"{typeof<SpatialProgram>.Assembly.Location}\";;")
+    compiler.StandardInput.WriteLine("open LegoWalkers;;")
+    compiler.StandardInput.WriteLine("open LegoWalkers.Spatial;;")
+    compiler.StandardInput.WriteLine(source + ";;")
+    compiler.StandardInput.WriteLine("#quit;;")
+    compiler.StandardInput.Close()
+    if not (compiler.WaitForExit 30000) then
+        compiler.Kill true
+        failwith "Geometry compiler check timed out."
+    compiler.ExitCode, output.GetAwaiter().GetResult() + errors.GetAwaiter().GetResult()
+
+[<Theory>]
+[<InlineData("let bad = Point3.create 1.0 2.0 3.0")>]
+[<InlineData("let bad = Point3.create 1.0<Microsoft.FSharp.Data.UnitSystems.SI.UnitSymbols.m> 2.0<ldu> 3.0<ldu>")>]
+[<InlineData("let bad (a: Point3<WorldSpace>) (b: Point3<BodySpace>) = Point3.difference a b")>]
+[<InlineData("let bad (a: Point3<WorldSpace>) (b: Point3<WorldSpace>) = Point3.translate a b")>]
+[<InlineData("let bad (t: RigidTransform<BodySpace, WorldSpace>) (p: Point3<WorldSpace>) = RigidTransform.transformPoint t p")>]
+[<InlineData("let bad (t: RigidTransform<BodySpace, WorldSpace>) (v: Displacement3<BodySpace>) = RigidTransform.transformPoint t v")>]
+[<InlineData("let bad (a: RigidTransform<InstanceSpace, WorldSpace>) (b: RigidTransform<BodySpace, InstanceSpace>) = RigidTransform.compose b a")>]
+[<InlineData("let bad (body: SpatialBodyId) : SpatialInstanceId = body")>]
+[<InlineData("let bad (instance: SpatialInstanceId) : SpatialTemplateId = instance")>]
+[<InlineData("let bad (foot: SpatialFootId) : SpatialBodyId = foot")>]
+let ``compiler rejects spatial unit frame point vector and identity confusion`` source =
+    let _, diagnostics = compileGeometry source
+    // Interactive #quit exits successfully even after a rejected declaration.
+    Assert.Contains("error FS0001", diagnostics)
+    Assert.DoesNotContain("val bad", diagnostics)
+
+[<Fact>]
+let ``compiler accepts correctly connected measured transforms`` () =
+    let exitCode, diagnostics = compileGeometry """
+let placement : RigidTransform<InstanceSpace, WorldSpace> = RigidTransform.create (Point3.create 1.0<ldu> 2.0<ldu> 3.0<ldu>) Rotation.identity
+let local : RigidTransform<BodySpace, InstanceSpace> = RigidTransform.create (Point3.create 4.0<ldu> 5.0<ldu> 6.0<ldu>) Rotation.identity
+let point : Point3<BodySpace> = Point3.create 7.0<ldu> 8.0<ldu> 9.0<ldu>
+let result : Point3<WorldSpace> = RigidTransform.transformPoint (RigidTransform.compose placement local) point
+"""
+    Assert.True((exitCode = 0), diagnostics)
+    Assert.DoesNotContain("error FS", diagnostics)

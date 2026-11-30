@@ -173,6 +173,30 @@ callers, but the live production path does not consume that erased representatio
 Ranking is a soft policy, not pruning or evidence that the physical search space
 has been exhaustively enumerated.
 
+### Second milestone: explicit forward frame and qualification kernel
+
+New evaluations retain signed world-space measurements and select one fixed
+`ForwardConvention` for the whole run, independently of motor polarity. Every
+complete cycle is tested in that same frame; neither per-cycle absolute values
+nor a rotating heading can turn mixed-direction motion into repeatable progress.
+The convention and pointing adjustment are recorded, not silently applied to
+historical observations.
+
+`qualification.py` owns ordinary rejection policy, including the gait gates.
+It depends only on the standard library and the interchange foot-count bounds,
+not simulator, archive, orchestration or presentation modules. Simulation supplies
+immutable `QualificationEvidence` and optional `GaitEvidence`. The kernel returns
+a `QualificationDecision` whose eligibility is derived from its rejection reasons,
+so those two outputs cannot be updated independently inside the decision.
+The old `ranking_rejections` interface delegates to this authority.
+
+These are typed immutable facts, not opaque proofs: callers still owe truthful
+measurements, valid numerical inputs and correct provenance. The serialized
+archive remains a DTO boundary with defensive readers. Frozen protocols name and
+fingerprint the qualification policy; observation reuse requires that fingerprint
+and still rejects changes to physics or qualification conditions. Legacy
+protocols retain their original compatibility rules.
+
 This milestone deliberately does not convert every search domain or every
 validated Python value. The remaining work is tracked by architectural boundary:
 
@@ -194,11 +218,13 @@ validated Python value. The remaining work is tracked by architectural boundary:
 6. **Lifecycle, activities and artifacts (started):** rendering is orthogonal to
    lifecycle; extend this separation to worker activity and proof-bound current
    versus retained geometry through one read-model projection.
-7. **Dependency direction (pending):** separate contracts and archive ownership
+7. **Dependency direction (started):** qualification policy no longer lives in
+   simulation orchestration; separate contracts and archive ownership
    from orchestration and presentation, removing the need for physics/accounting
    code to import gallery or dashboard responsibilities.
-8. **Evaluation compatibility (pending):** isolate a small physics/scoring kernel
-   with explicit dependency identities, reducing special-case source-equivalence
+8. **Evaluation compatibility (started):** the qualification kernel has an explicit
+   policy identity and implementation fingerprint; extend isolation to physics
+   and scoring, reducing special-case source-equivalence
    reasoning while preserving immutable historical protocols and observations.
 
 Each milestone must include focused regression or compile-rejection checks for

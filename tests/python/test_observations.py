@@ -80,6 +80,20 @@ def test_fixed_forward_convention_invalidates_legacy_reuse_and_binds_its_impleme
         evaluation_signature({**current, "sourceSha256": legacy["sourceSha256"]})
 
 
+def test_named_qualification_kernel_requires_its_fingerprint_and_cannot_reuse_different_policy():
+    old = physics_protocol()
+    name = "simulator/legowalkers_sim/qualification.py"
+    current = {**old, "qualification": {**old["qualification"], "policyVersion": "walking-qualification-v1"},
+               "sourceSha256": {**old["sourceSha256"], name: "original"}}
+    assert evaluation_signature(old) != evaluation_signature(current)
+    assert evaluation_signature(current) != evaluation_signature({
+        **current, "sourceSha256": {**current["sourceSha256"], name: "changed"}})
+    assert evaluation_signature(current) != evaluation_signature({
+        **current, "qualification": {**current["qualification"], "policyVersion": "different"}})
+    with pytest.raises(AdapterError, match="physics implementation fingerprints"):
+        evaluation_signature({**current, "sourceSha256": old["sourceSha256"]})
+
+
 def test_floor_contact_settings_and_timestep_have_distinct_evaluation_identities():
     from dataclasses import asdict, replace
     options = EvaluationOptions(timestep=.0005, floor_contact_time_constant=.002)

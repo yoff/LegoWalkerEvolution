@@ -77,6 +77,9 @@ def test_solver_changes_invalidate_runtime_and_construction_receipts(tmp_path, m
                                 if command == "construction-policy" else "3001.dat")
     monkeypatch.setattr(evolution, "library_fingerprint", lambda *args: "fixture")
     before = evolution.protocol_definition(generator, tmp_path, EvaluationOptions(), {})
+    assert before["sourceSha256"]["simulator/legowalkers_sim/qualification.py"] == hashlib.sha256(
+        (Path(evolution.__file__).with_name("qualification.py")).read_bytes()).hexdigest()
+    assert before["qualification"]["policyVersion"] == "walking-qualification-v1"
     receipt = motion_carry._binaries(generator)
     (tmp_path / "z3").write_bytes(b"changed solver")
     after = evolution.protocol_definition(generator, tmp_path, EvaluationOptions(), {})

@@ -12,13 +12,13 @@ import numpy as np
 from lego_technic_sim.mujoco_export import generate_mjcf
 
 from .bridge import AdapterError, CheckedModel, LDU_TO_METERS, logical_foot_count, write_json
-from .schema import MIN_WALKER_FEET, MAX_FEET
 from .collision import install_contacts, prepare_parts, to_mujoco, vector_text, validate_floor_contact_time_constant
 from .payload import apply_payloads, install_inertia, load_profile
 from .ground import GroundContacts, GroundPenetrationStats
 from .joint_tree import prioritize_shared_pivots
 from .simulation_gate import SimulationPrefixGate, validate_short_gate
 from .cycles import ForwardConvention
+from .qualification import GaitEvidence, QualificationEvidence, qualify, ranking_rejections
 from . import motor
 
 
@@ -58,27 +58,6 @@ class EvaluationOptions:
         if self.anchor and self.floor_contact_time_constant is not None:
             raise AdapterError("Explicit floor contacts cannot be applied to an anchored rig.")
         motor.validate(self.motor_model, self.speed, self.torque)
-
-
-def ranking_rejections(options: EvaluationOptions, *, full_cycle: bool, interference: bool,
-                       fallen: bool, closure_ok: bool, distance: float, logical_feet: int | None,
-                       forbidden_ground: bool = False, rigid_towing: bool = False) -> list[str]:
-    return [reason for invalid, reason in [
-        (not options.self_collision, "ground-only-preview"),
-        (options.anchor, "anchored-chassis"),
-        (options.motor_model == "ideal-servo", "ideal-motor-preview"),
-        (interference, "self-interference"),
-        (not full_cycle, "incomplete-motor-cycle"),
-        (fallen, "excessive-tilt"),
-        (not closure_ok, "joint-closure-error"),
-        (distance <= 0, "nonpositive-forward-motion"),
-        (forbidden_ground, "forbidden-ground-contact"),
-        (rigid_towing, "rigid-wagon-hitch"),
-        (logical_feet is None, "unknown-logical-foot-count"),
-        (logical_feet is not None and (type(logical_feet) is not int
-                                      or not MIN_WALKER_FEET <= logical_feet <= MAX_FEET),
-         "logical-foot-count-out-of-range"),
-    ] if invalid]
 
 
 def motor_speed(manifest, options):
@@ -416,19 +395,17 @@ def evaluate(checked: CheckedModel, output: Path, options: EvaluationOptions, *,
     interference = maximum_penetration > 0.0001
     logical_feet = (None if checked.manifest["grammarVersion"] == "technic-motion-v1"
                     else logical_foot_count(checked.manifest))
-    ranking_reasons = ranking_rejections(
-        options, full_cycle=full_cycle, interference=interference,
-        fallen=fallen, closure_ok=closure_ok, distance=directed_distance, logical_feet=logical_feet,
+    gait = {**gait_plan, **gait_progress.report(convention)} if gait_plan else None
+    evidence = QualificationEvidence(
+        full_motor_cycle=full_cycle, interference=interference,
+        fallen=fallen, closure_ok=closure_ok, directed_forward_meters=directed_distance, logical_feet=logical_feet,
         forbidden_ground=bool(ground_contacts.forbidden),
         rigid_towing=checked.manifest["genome"].get("towWagon", False)
         and checked.manifest["grammarVersion"] != "technic-fourbar-v5",
+        gait=GaitEvidence(gait["completeCycles"], gait["requiredCycles"], gait["repeatableForwardMotion"])
+        if gait is not None else None,
     )
-    gait = {**gait_plan, **gait_progress.report(convention)} if gait_plan else None
-    if gait is not None:
-        if gait["completeCycles"] < gait["requiredCycles"]:
-            ranking_reasons.append("incomplete-gait-cycles")
-        if not gait["repeatableForwardMotion"]:
-            ranking_reasons.append("nonrepeatable-forward-motion")
+    decision = qualify(options, evidence)
     result = {
         "schemaVersion": 1, "status": "interference" if interference else "evaluated", "compatibility": checked.report,
         "regime": "anchored-mechanism" if options.anchor else "free-walker",
@@ -464,8 +441,8 @@ def evaluate(checked: CheckedModel, output: Path, options: EvaluationOptions, *,
             "peakActuatorForceNm": peak_force,
             "motorTurns": motor_turns,
             "fallen": fallen, "closureWithinTolerance": closure_ok,
-            "eligibleForRanking": not ranking_reasons,
-            "rankingRejectionReasons": ranking_reasons,
+            "eligibleForRanking": decision.eligible,
+            "rankingRejectionReasons": list(decision.rejection_reasons),
         },
         "motorModel": motor.definition(options.motor_model, options.speed, options.torque),
         "groundPenetration": ground_penetration.report(),

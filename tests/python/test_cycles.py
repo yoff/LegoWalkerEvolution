@@ -6,6 +6,7 @@ from legowalkers_sim.bridge import AdapterError
 from legowalkers_sim.cycles import CycleProgress, ForwardConvention, cycle_plan, planned_options
 from legowalkers_sim.evaluation import EvaluationOptions
 from legowalkers_sim.evolution import fitness, is_qualified
+from legowalkers_sim.qualification import GaitEvidence, QualificationEvidence, qualify
 from test_evolution import result
 
 
@@ -131,6 +132,37 @@ def test_legacy_options_are_not_rescheduled_and_cycle_results_cannot_fake_qualif
     assert fitness(measured)[0] == 0
     measured["gait"]["completeCycles"] = 2
     assert is_qualified(measured)
+
+
+@pytest.mark.parametrize("gait,reasons", [
+    (None, ()),
+    (GaitEvidence(1, 2, True), ("incomplete-gait-cycles",)),
+    (GaitEvidence(2, 2, False), ("nonrepeatable-forward-motion",)),
+    (GaitEvidence(2, 2, True), ()),
+])
+def test_qualification_kernel_combines_gait_evidence_with_independent_safety_gates(gait, reasons):
+    evidence = QualificationEvidence(
+        full_motor_cycle=True, interference=False, fallen=False, closure_ok=True,
+        directed_forward_meters=.1, logical_feet=4, gait=gait)
+    decision = qualify(options(), evidence)
+    assert decision.rejection_reasons == reasons
+    assert decision.eligible is (not reasons)
+    unsafe = qualify(options(), replace(evidence, forbidden_ground=True))
+    assert unsafe.rejection_reasons == ("forbidden-ground-contact", *reasons)
+    assert not unsafe.eligible
+
+
+def test_qualification_kernel_has_no_simulation_archive_or_presentation_imports():
+    import subprocess
+    import sys
+    subprocess.run([sys.executable, "-c", """
+import sys
+from legowalkers_sim.qualification import qualify
+for module in ("numpy", "mujoco", "lego_technic_sim",
+               "legowalkers_sim.bridge", "legowalkers_sim.evaluation",
+               "legowalkers_sim.evolution", "legowalkers_sim.gallery"):
+    assert module not in sys.modules, module
+"""], check=True)
 
 
 def test_spatial_axes_cannot_reuse_planar_cycle_proof():

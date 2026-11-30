@@ -723,10 +723,12 @@ def protocol_definition(generator, library, options, profile):
     sources = [*sorted((ROOT / "src/LegoWalkers.Core").glob("*.fs")),
                *[Path(__file__).with_name(name) for name in
                  ("bridge.py", "collision.py", "evaluation.py", "joint_tree.py", "spatial_gears.py", "stance_support.py", "motion_carry.py", "motor.py", "payload.py", "ground.py", "schema.py", "evolution.py",
-                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
+                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
                ROOT / "src/LegoWalkers.Cli/Program.fs"]
     settings = asdict(options)
     settings["payload_profile"] = None
+    from .cycles import FORWARD_CONVENTION_VERSION
+    from .qualification import VERSION as qualification_version
     return {
         "schemaVersion": 1, "grammarVersion": GRAMMAR, "simulatorRevision": SIMULATOR_REVISION,
         "categories": [category_genome(*item) for item in CATEGORIES],
@@ -742,11 +744,12 @@ def protocol_definition(generator, library, options, profile):
         "versions": {name: importlib.metadata.version(name) for name in
                      ("mujoco", "numpy", "lego-technic-sim", "legowalkers-sim")},
         "evaluation": settings, "payloadProfile": profile,
-        "qualification": {"maxTiltDegrees": 60, "maxClosureErrorMeters": .002,
+        "qualification": {"policyVersion": qualification_version,
+                          "maxTiltDegrees": 60, "maxClosureErrorMeters": .002,
                           "minimumLogicalFeet": MIN_WALKER_FEET, "maximumLogicalFeet": MAX_FEET,
                           "maxSelfPenetrationMeters": .0001, "minimumMotorTurns": 1,
                           "positiveForwardMotion": True, "selfCollision": True, "freeChassis": True,
-                          "forwardConvention": "fixed-world-x-forward-v1",
+                          "forwardConvention": FORWARD_CONVENTION_VERSION,
                           "allowedGroundContacts": "designated-foot-regions-only",
                           "groundContactDistanceThresholdMeters": 0.0, "maximumFootRegionRadiusMeters": .004},
         "selection": "Qualified: speed, then lower work. Prototypes: collision/closure/upright/allowed-ground/cycle gates, turns, speed.",

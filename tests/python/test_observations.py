@@ -59,7 +59,13 @@ def measured_founder(tmp_path, *, base=None, simulation_gate=None, part_proof=Tr
         measured["simulationGate"] = simulation_gate
     if not part_proof:
         del measured["compatibility"]["partsDependencySha256"]
-    archive.finish(trial, measured)
+    if simulation_gate is not None and simulation_gate.get("status") == "rejected":
+        # Reproduce malformed historical storage without using today's completion validator.
+        with archive.db:
+            archive.db.execute("UPDATE evaluations SET status='complete',result=?,completed='historical' WHERE id=?",
+                               (json.dumps(measured), trial))
+    else:
+        archive.finish(trial, measured)
     write_json(archive.directory / "evaluations/0001/result.json", measured)
     directory = archive.directory
     archive.db.close()

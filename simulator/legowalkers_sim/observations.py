@@ -5,10 +5,9 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import sqlite3
 
 from .archive_read import database, definition
-from .bridge import AdapterError, library_fingerprint, load_manifest, write_json
+from .bridge import AdapterError, load_manifest, write_json
 from .evolution import ROOT, canonical, identity
 from .scientific_identity import (
     PROTOCOL_FIELD, ScientificContractError, scientific_signature, verify_scientific_snapshot,
@@ -316,8 +315,9 @@ def observation_sources(paths, protocol, *, target=None):
 
 
 def reuse_observations(archive, library):
+    from .completed_observation import check_reuse, require_observation
+    from .trial_accounting import atomic
     from .upgrades import design_aliases
-    from .leg_family_migration import verify_metadata_only
 
     paths = archive.protocol().get("reuseArchives", [])
     if not paths:
@@ -328,10 +328,8 @@ def reuse_observations(archive, library):
         source = Path(path).resolve()
         if archive.db.execute("SELECT 1 FROM reused_evaluations WHERE source_archive=?", (str(source),)).fetchone():
             continue
-        db = sqlite3.connect(f"file:{source / 'archive.sqlite3'}?mode=ro", uri=True)
-        db.row_factory = sqlite3.Row
         imported = 0
-        try:
+        with database(source) as db:
             for row in db.execute("""
                 SELECT e.*,b.design,p.definition FROM evaluations e JOIN births b ON b.id=e.birth
                 JOIN protocols p ON p.id=e.protocol WHERE e.status='complete' ORDER BY e.id
@@ -348,41 +346,21 @@ def reuse_observations(archive, library):
                     continue
                 original = source / "designs" / row["design"] / "candidate"
                 candidate = archive.directory / "designs" / design / "candidate"
-                before, after = load_manifest(original / "manifest.json"), load_manifest(candidate / "manifest.json")
-                if design != row["design"]:
-                    verify_metadata_only(before, after)
-                    if ((original / "program.json").read_bytes() != (candidate / "program.json").read_bytes()
-                            or (original / before["modelFile"]).read_bytes() != (candidate / after["modelFile"]).read_bytes()):
-                        raise AdapterError("Converted observation inputs changed motion or LDraw geometry.")
-                elif canonical(before) != canonical(after):
-                    raise AdapterError("Reused observations require an identical complete physical/evaluation manifest.")
                 target_source = archive.directory if (archive.directory / "protocol-source").is_dir() else None
-                if not compatible_evaluation(json.loads(row["definition"]), archive.protocol(), source, manifest=after,
-                                             target_source=target_source):
-                    raise AdapterError("Archived measurement uses different physics or evaluation conditions.")
-                result = json.loads(row["result"])
-                if result.get("simulationGate", {}).get("status") == "rejected":
-                    raise AdapterError("A short-gate rejection is not a complete reusable measurement.")
-                if result["compatibility"]["ldrawSha256"] != after["ldrawSha256"]:
-                    raise AdapterError("Reused measurement has a mismatched physical assembly checksum.")
-                measured = source / "evaluations" / f"{row['id']:04d}" / "result.json"
-                if not measured.exists() or canonical(json.loads(measured.read_text())) != canonical(result):
-                    raise AdapterError("Source measurement differs from its archived result file.")
-                dependencies = library_fingerprint(Path(library).resolve(), [part["part"] for part in after["parts"]])
-                if result["compatibility"].get("partsDependencySha256") != dependencies:
-                    raise AdapterError("Reused measurement has missing or changed recursive part dependencies.")
+                checked = check_reuse(archive, birth["id"], row, source, library, target_source=target_source)
                 destination = archive.directory / "observations" / f"{birth['id']:04d}"
-                write_json(destination / "result.json", result)
-                write_json(destination / "source-protocol.json", json.loads(row["definition"]))
-                write_json(destination / "provenance.json", {
-                    "sourceArchive": str(source), "sourceEvaluation": row["id"], "sourceProtocol": row["protocol"],
-                    "resultSha256": hashlib.sha256(canonical(result).encode()).hexdigest(),
-                    "evaluationSignature": target_signature, "partsDependencySha256": dependencies,
-                    "newDynamicTrials": 0})
-                with archive.db:
+                with atomic(archive.db):
+                    measured = require_observation(archive, checked, "reuse", birth["id"])
+                    write_json(destination / "result.json", json.loads(measured))
+                    write_json(destination / "source-protocol.json", json.loads(row["definition"]))
+                    write_json(destination / "provenance.json", {
+                        "sourceArchive": str(source), "sourceEvaluation": row["id"], "sourceProtocol": row["protocol"],
+                        "resultSha256": hashlib.sha256(measured.encode()).hexdigest(),
+                        "evaluationSignature": target_signature, "partsDependencySha256": checked.source[3],
+                        "newDynamicTrials": 0})
                     archive.db.execute("INSERT INTO reused_evaluations VALUES (?,?,?,?,?,?,?)",
                                        (birth["id"], str(source), row["id"], row["protocol"], target_signature,
-                                        canonical(result), row["completed"]))
+                                        measured, row["completed"]))
                 for folder in ("render", "assembly-render"):
                     png = original.parent / folder / "walker-v2.png"
                     if png.exists():
@@ -391,7 +369,5 @@ def reuse_observations(archive, library):
                         shutil.copy2(png, target)
                         break
                 imported += 1
-        finally:
-            db.close()
         if not imported:
             raise AdapterError(f"No compatible unused founder measurement was found in {source}.")

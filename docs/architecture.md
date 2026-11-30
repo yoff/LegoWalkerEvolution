@@ -143,8 +143,9 @@ The target argument for an ordinary qualified observation is:
 4. Admission independently reconstructs the exported assembly and checks the
    required gates for the bound inputs and protocol.
 5. The coordinator reserves authorized budget for that admitted candidate.
-6. Evaluation records a protocol-bound observation; qualification is a separate
-   decision, not a consequence of successfully constructing or rendering a model.
+6. Observation validation owns the protocol-bound completed measurement before
+   persistence; qualification is a separate decision, not a consequence of
+   successfully constructing or rendering a model.
 7. Presentation projects these facts without manufacturing evidence or changing
    experiment authorization.
 
@@ -161,6 +162,8 @@ do not establish those facts by themselves.
 | `WalkerPackaging` | Only owning build/repair validators construct a read-only construction witness. | Independent reconstruction or walking fitness. |
 | `Archive` / `trial_accounting.py` | Bind reservations, ownership and legal transitions transactionally. | Atomicity with filesystem publication. |
 | `admission.py` | Issue archive-owned admission capabilities bound to independent checks and immutable construction inputs before new ordinary reservations. | Simulator truth, hostile-Python isolation or linear ownership. |
+| `completed_observation.py` | Issue archive-owned completed-observation capabilities and bind completion/reuse to checked measurement evidence, identities and current work claims. | Simulator truth, qualification merely from completion or atomic filesystem publication. |
+| `preparation.py` | Own legal preparation transitions and process-local source/contract freshness before preparation and activation. | Hot reload, OS-worker liveness or arbitrary external-code attestation. |
 | `archive_read.py` | Open existing archives read-only and decode their active protocol without importing orchestration. | Scientific protocol validity or writable archive lifecycle ownership. |
 | `qualification.py` | Derive one decision from measured evidence and frozen rejection policy. | Truth or provenance of supplied measurements. |
 | `scientific_identity.py` | Bind scientific conditions and verify frozen sources plus the declared installed package closure for v2. | Interpreter, external system libraries, arbitrary plugins or a reproducible package archive. |
@@ -312,6 +315,37 @@ The dashboard consumes that classification instead of inferring current authorit
 from whichever picture happens to be available. Neither a checkpoint nor a render
 is admission evidence. The read model never updates experiment accounting.
 
+### Completed milestone: explicit preparation lifecycle and coordinator freshness
+
+`preparation.py` owns preparation states, ordered phases, guarded commands and
+interruption recovery. Campaign operations use that owner rather than deriving
+legal transitions from presentation strings. Existing status DTOs remain a
+projection of its state. Invalid transitions and contradictory terminal outcomes
+are rejected; restart recovery preserves the partial target and failure reason.
+
+Coordinator freshness is separate from preparation progress and the active
+experiment's frozen scientific runtime. The process captures tracked local
+implementation bytes and supported scientific contracts at module startup.
+Source drift or an unsupported requested contract latches `restart-required`.
+Source-read failures are explicit, not treated as unchanged code. Preparation is
+blocked before describing or collecting new inputs, and freshness is checked
+again before activation. Dashboard controls project the restart requirement and
+disable preparation and Resume; new source bytes on disk cannot hot-reload an
+already running Python process.
+
+Restart, preparation and episode execution remain separate explicit actions.
+Restarting neither prepares a version nor authorizes trials or launches episode
+workers. Failure or interruption retains the previous active version, accounting,
+ancestry and partial-output provenance. A fresh coordinator still loads valid
+older archives without rewriting their scientific identity.
+
+Focused regressions cover illegal transitions, duplicate preparation, stale
+v1-only coordinator rejection before new work, implementation drift during
+preparation, unreadable sources, interrupted recovery and retained accounting.
+Freshness assumes a quiescent startup installation; it is a conservative tracked-
+source/contract comparison, not proof of OS liveness, arbitrary external code or
+hostile-filesystem safety.
+
 ### Completed milestone: declared scientific runtime dependency identity
 
 New registration explicitly emits scientific contract v2. Its physics/scoring
@@ -441,6 +475,38 @@ The boundary trusts the validators, Python process and persistent evidence; it
 does not prove simulator correctness, protect against hostile Python mutation,
 or make the capability linear. Completed-observation ownership remains separate.
 
+### Completed milestone: checked completed-observation ownership
+
+`completed_observation.py` owns protected, archive-issued observation capabilities.
+Fresh completion, interrupted-result recovery and retained measurement reuse pass
+through this boundary before their database transitions. Capabilities bind the
+birth, design, protocol, immutable JSON measurement and checked artifact bytes;
+fresh work also binds the current worker generation. Copies, cross-archive use,
+stale claims and changed evidence are rejected inside the accounting transaction.
+
+New protocols explicitly register `checked-completed-observation-v1`. Their
+completion checks require the saved measurement and checked preflight report,
+matching assembly bytes, evaluation and payload conditions, runtime versions,
+planned measurement duration and physical foot count. Qualification decisions
+are checked against the existing pure qualification owner; completion itself
+does not imply eligibility. Rejected or unfinished prefixes are not completed
+observations. Recovery uses the same checks without reserving or charging a new
+trial.
+
+Reuse retains the existing scientific compatibility and metadata-only conversion
+rules. It checks source database/file agreement, both physical exports and
+recursive part dependencies, then rechecks the issued evidence before recording
+immutable source provenance. Importing an observation neither creates a trial nor
+adds authorization. Historical protocols keep their original meaning: their
+measurement envelope and available evidence are checked without inventing fields
+or relabeling scientific identity. Imports into a current observation contract
+must also satisfy its complete measurement validation.
+
+This reuses admission's owned-value pattern, existing work claims, qualification
+and compatibility validators rather than creating a generic capability framework.
+It still trusts simulator execution and normal Python/persistence ownership;
+filesystem publication is not atomic with SQLite.
+
 ### Completed milestone: read-only archive access outside orchestration
 
 `archive_read.py` owns URI-safe read-only SQLite access and explicit active-
@@ -462,10 +528,11 @@ validated Python value. The remaining work is tracked by architectural boundary:
    Prefix completeness, truncation and reserved diversity remain explicit.
    Future grammar productions must join this contract rather than append to an
    already finalized domain.
-2. **Opaque validated values (admission slice complete; observation slice open):**
+2. **Opaque validated values (admission and completed-observation slices complete):**
    motion, realization and construction witnesses are protected; ordinary
-   admission now has an archive-owned checked reservation capability. Completed
-   observations still need a separately owned validated boundary.
+   admission has an archive-owned checked reservation capability. Fresh,
+   recovered and reused completed observations now have a separate owned
+   validation boundary with explicit current-protocol and historical contracts.
 3. **Evidence distinctions (learning boundary complete; proof classification open):**
    repair advice and opaque scoped learned
    conflicts are separate before search/solver consumption. Continue separating
@@ -497,6 +564,12 @@ validated Python value. The remaining work is tracked by architectural boundary:
    evidence, with explicit environmental and external-library exclusions above.
    Scientific v1 and historical equivalence rules remain versioned, not upgraded
    by relabeling their old evidence.
+9. **Preparation state machine and coordinator freshness (complete for campaign control):**
+   lifecycle transitions and recovery have one owner. A stale coordinator
+   requiring restart is distinct from preparation progress and the active frozen
+   runtime; preparation is blocked before consuming a newer contract. Restart,
+   preparation and execution remain separate, with unchanged accounting and
+   retained active-version provenance on failure.
 
 Each milestone must include focused regression or compile-rejection checks for
 its boundary and a concise update to this argument. Publishing a milestone does

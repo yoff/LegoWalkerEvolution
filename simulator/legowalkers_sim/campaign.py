@@ -20,6 +20,8 @@ from .evolution import canonical, evidence_invalidation, is_qualified, locked, n
 from .gallery import atomic_text, document, esc
 from .observations import observation_sources, reusable
 from .pipeline import qualified_walkers, recent_qualified
+from .preparation import (CoordinatorFreshness, PreparationLifecycle, PreparationPhase,
+                          PreparationState)
 from .provenance import ImportedFounder, classify_parents, read_upgrade
 from .upgrades import prepare
 
@@ -152,6 +154,7 @@ class CampaignController:
         self.token = secrets.token_urlsafe(32)
         self.load, self.build, self.describe = load, build, describe
         self.generator = generator
+        self.coordinator = CoordinatorFreshness()
         with locked(self.root):
             if self.path.exists():
                 self.state = json.loads(self.path.read_text())
@@ -195,8 +198,10 @@ class CampaignController:
                 self._mark(version["archive"], version["id"])
         self.active = self.load(self.directory)
         self.stamp = None
-        if self.state.get("migration", {}).get("status") == "running":
-            self._finish_migration("failed", "Preparation was interrupted; the active version and partial outputs were retained.")
+        self.preparation = PreparationLifecycle(self.state.get("migration"))
+        self.preparation.recover(now())
+        self.preparation.require("Prepare the current implementation before resuming.")
+        self._persist_preparation()
 
     def _record(self, identifier, path, inherited=0):
         with database(path) as db:
@@ -265,7 +270,8 @@ class CampaignController:
         from .user_pool import pending_portable_founders
 
         with self.mutex:
-            migrating = self.state.get("migration", {}).get("status") == "running"
+            coordinator = self.coordinator.snapshot()
+            migrating = self.preparation.running
             state = self.active.status(automatic_previews=not migrating)
             qualified = []
             for version in self.state["versions"]:
@@ -278,13 +284,15 @@ class CampaignController:
             remaining = history["budget"]-history["used"]
             pending_founders = pending_portable_founders(self.directory)
             update_available = self.stamp != self._stamp() or bool(pending_founders)
-            migration = dict(self.state.get("migration", {
-                "status": "required", "stage": "Prepare the current implementation before resuming.",
-                "error": self.state.get("lastUpdateError")}))
-            if migration["status"] == "ready" and update_available:
-                migration.update(status="required", stage=(
+            update_available = update_available or coordinator["restartRequired"]
+            if update_available:
+                before = self.preparation.snapshot()
+                self.preparation.require(
                     "New portable founder inputs require explicit preparation." if pending_founders else
-                    "Implementation changed; explicit preparation is required."))
+                    "Implementation changed; explicit preparation is required.")
+                if self.preparation.snapshot() != before:
+                    self._persist_preparation()
+            migration = self.preparation.snapshot()
             state.update(campaign=history["id"], version=self.state["active"],
                          versionUsed=state["used"], versionBudget=state["budget"],
                          used=history["used"], budget=history["budget"], remaining=remaining,
@@ -292,58 +300,80 @@ class CampaignController:
                          csrfToken=self.token, historyUrl="/history.html",
                          updateAvailable=update_available,
                          migration=migration,
-                         canStart=state["canStart"] and not migrating and not update_available,
+                         coordinator=coordinator,
+                         canStart=(state["canStart"] and self.preparation.state is PreparationState.READY
+                                   and not update_available),
                          updateError=self.state.get("lastUpdateError"))
             return state
 
-    def _migration_phase(self, stage, target=None):
+    def _persist_preparation(self):
+        self.state["migration"] = self.preparation.snapshot()
+        if self.state["migration"].get("error") is not None:
+            self.state["lastUpdateError"] = self.state["migration"]["error"]
+        self._save()
+
+    def _migration_phase(self, phase, stage, target=None):
         with self.mutex:
-            migration = self.state.get("migration")
-            if migration is None or migration["status"] != "running":
-                return
-            migration["stage"] = stage
-            if target is not None:
-                migration["targetVersion"] = target
-            self._save()
+            self.preparation.advance(phase, stage, target)
+            self._persist_preparation()
             with (self.root / "migration.log").open("a") as log:
                 log.write(f"{now()} {stage}\n")
 
     def _finish_migration(self, status, error=None):
         with self.mutex:
-            migration = self.state["migration"]
-            migration.update(status=status, completed=now(), error=error,
-                             stage="Ready to resume; no episode started." if status == "ready" else "Preparation failed; previous version retained.")
-            if error is not None:
-                self.state["lastUpdateError"] = error
-            self._save()
+            self.preparation.finish(PreparationState(status), now(), error)
+            self._persist_preparation()
+            migration = self.preparation.snapshot()
             with (self.root / "migration.log").open("a") as log:
                 log.write(f"{now()} {migration['stage']}{': '+error if error else ''}\n")
 
     def _run_migration(self):
         try:
-            self.ensure_latest()
+            self._prepare_latest()
         except (AdapterError, OSError, sqlite3.Error, ValueError, subprocess.SubprocessError) as error:
             logging.exception("Campaign preparation failed")
-            self._finish_migration("failed", str(error))
+            self._finish_migration("failed", str(error).strip() or type(error).__name__)
         else:
             self._finish_migration("ready")
         finally:
-            if self.state["migration"]["status"] == "running":
+            if self.preparation.running:
                 logging.error("Unexpected campaign preparation failure", exc_info=True)
                 self._finish_migration("failed", "Unexpected preparation failure; see the dashboard process log.")
 
     def ensure_latest(self, *, additional_parents=(), authorization=0):
+        with self.mutex:
+            self._begin_preparation()
+        try:
+            result = self._prepare_latest(additional_parents=additional_parents, authorization=authorization)
+        except BaseException as error:
+            self._finish_migration("failed", str(error).strip() or type(error).__name__)
+            raise
+        self._finish_migration("ready")
+        return result
+
+    def _begin_preparation(self):
+        if self.preparation.running:
+            raise AdapterError("Preparation is already running.")
+        self.coordinator.require_current()
+        self.preparation.begin(self.state["active"], now())
+        self.state["lastUpdateError"] = None
+        atomic_text(self.root / "migration.log", f"{now()} Explicit preparation requested; no trials authorized.\n")
+        self._persist_preparation()
+
+    def _prepare_latest(self, *, additional_parents=(), authorization=0):
         from .user_pool import pending_portable_founders
 
         with self.preparation_lock, locked(self.root):
+            self.coordinator.require_current()
             with self.mutex:
                 source = self.directory
                 active = self.active
                 paths = [Path(v["archive"]) for v in self.state["versions"]]
-            self._migration_phase("Checking the requested implementation and input snapshots.")
+            self._migration_phase(PreparationPhase.CHECKING, "Checking the requested implementation and input snapshots.")
             try:
                 requested_stamp = self._stamp(source, active)
                 requested = self.describe(source / "native-input")
+                self.coordinator.require_contract(requested)
                 if requested_stamp != self._stamp(source, active):
                     raise AdapterError("Implementation changed while checking preparation; retry the explicit preparation.")
             except (AdapterError, OSError, ValueError) as error:
@@ -354,6 +384,7 @@ class CampaignController:
             if (not additional_parents and not pending_portable_founders(source)
                     and runtime_identity(requested) == runtime_identity(definition(source))):
                 with self.mutex:
+                    self.coordinator.require_current()
                     self.stamp = self._stamp()
                     if self.state.get("lastUpdateError"):
                         self.state["lastUpdateError"] = None
@@ -370,7 +401,8 @@ class CampaignController:
             identifier = f"v{number:04d}"
             target = self.root / "versions" / identifier
             try:
-                self._migration_phase("Collecting retained motion plans and preparing version inputs.", identifier)
+                self.coordinator.require_current()
+                self._migration_phase(PreparationPhase.COLLECTING, "Collecting retained motion plans and preparing version inputs.", identifier)
                 with contextlib.ExitStack() as stack:
                     for path in paths:
                         stack.enter_context(locked(path))
@@ -380,6 +412,7 @@ class CampaignController:
                                        generator=self.generator if additional_parents else None, **options)
                     self._mark(target, identifier)
                     protocol = self.describe(seeds)
+                    self.coordinator.require_contract(protocol)
                     if runtime_identity(protocol) != runtime_identity(requested):
                         raise AdapterError("Implementation changed during update preparation; retry the update.")
                     compatible = observation_sources(paths, protocol, target=target)
@@ -389,9 +422,10 @@ class CampaignController:
                     allowance = history["budget"]-history["used"]
                     if allowance < 0:
                         raise AdapterError("Experiment authorization accounting is inconsistent.")
-                    self._migration_phase("Freezing the implementation and queuing immutable motion inputs; construction runs after Resume.")
+                    self.coordinator.require_current()
+                    self._migration_phase(PreparationPhase.FREEZING, "Freezing the implementation and queuing immutable motion inputs; construction runs after Resume.")
                     controller = self.build(target, seeds, protocol, allowance + authorization)
-                    self._migration_phase("Verifying the frozen version and unchanged trial accounting.")
+                    self._migration_phase(PreparationPhase.VERIFYING, "Verifying the frozen version and unchanged trial accounting.")
                     if runtime_identity(definition(target)) != runtime_identity(protocol):
                         raise AdapterError("Implementation changed while preparing the frozen runtime; retry the update.")
                     ready = controller.status()
@@ -405,6 +439,9 @@ class CampaignController:
                         version["newAuthorization"] = authorization
                     stamp = self._stamp(target, controller)
                     with self.mutex:
+                        self.coordinator.require_current()
+                        if requested_stamp != self._stamp(source, active):
+                            raise AdapterError("Implementation changed during update preparation; retry the update.")
                         previous = self.state
                         self.state = {**previous, "active": identifier, "versions": [*previous["versions"], version],
                                       "lastUpdateError": None}
@@ -427,9 +464,11 @@ class CampaignController:
         from .user_pool import pending_portable_founders
 
         with self.mutex:
-            if self.state.get("migration", {}).get("status") == "running":
+            if self.preparation.running:
                 raise AdapterError("Preparation is running; wait for Ready before resuming.")
-            if self.stamp != self._stamp() or pending_portable_founders(self.directory):
+            self.coordinator.require_current()
+            if (self.preparation.state is not PreparationState.READY
+                    or self.stamp != self._stamp() or pending_portable_founders(self.directory)):
                 raise AdapterError("Explicitly prepare the current implementation before resuming; Resume never rebuilds or migrates.")
             return {**self.active.start(), "version": self.state["active"]}
 
@@ -443,7 +482,7 @@ class CampaignController:
         if type(trials) is not int or not 1 <= trials <= 32:
             raise AdapterError("Requalification requires an explicit allowance of one to 32 trials.")
         with self.mutex:
-            if self.state.get("migration", {}).get("status") == "running":
+            if self.preparation.running:
                 raise AdapterError("Wait for preparation to finish before requalification.")
             candidates = {}
             for version in self.state["versions"]:
@@ -468,34 +507,30 @@ class CampaignController:
                 raise AdapterError("These walkers already have a registered requalification batch; "
                                    "resume that batch instead of authorizing duplicates.")
             update = self.ensure_latest(additional_parents=list(candidates.values()), authorization=trials)
+            self.coordinator.require_current()
             job = self.active.start()
             return {**update, **job, "authorizedAdditionalTrials": trials, "scheduledWalkers": len(candidates)}
 
     def upgrade(self):
         with self.mutex:
-            if self.state.get("migration", {}).get("status") == "running":
+            if self.preparation.running:
                 raise AdapterError("Preparation is already running.")
+            self.coordinator.require_current()
             if self.active.status(automatic_previews=False)["running"]:
                 raise AdapterError("Wait for the episode to finish before preparing a migration.")
-            self.state["migration"] = {
-                "status": "running", "stage": "Preparation queued.", "started": now(),
-                "completed": None, "error": None, "sourceVersion": self.state["active"],
-                "targetVersion": None, "log": "/migration.log"}
-            self.state["lastUpdateError"] = None
-            atomic_text(self.root / "migration.log", f"{now()} Explicit preparation requested; no trials authorized.\n")
-            self._save()
+            self._begin_preparation()
             self.preparation_thread = threading.Thread(target=self._run_migration, name="campaign-preparation", daemon=True)
             try:
                 self.preparation_thread.start()
             except RuntimeError as error:
-                self._finish_migration("failed", str(error))
+                self._finish_migration("failed", str(error).strip() or type(error).__name__)
                 raise AdapterError(f"Could not start preparation: {error}") from error
             return {"preparing": True, "version": self.state["active"], "url": "/",
                     "migration": dict(self.state["migration"])}
 
     def render_start(self):
         with self.mutex:
-            if self.state.get("migration", {}).get("status") == "running":
+            if self.preparation.running:
                 raise AdapterError("Wait for preparation to finish before starting rendering.")
             return self.renderer.start()
 

@@ -168,6 +168,15 @@ const request = async () => state;
     assert.equal(button.disabled, false);
     assert.match(button.textContent, /Resume episode/);
     assert.match(upgradeStatus.textContent, /Ready to resume/);
+    state.coordinator = {restartRequired: true, reason: "Coordinator implementation changed; restart required."};
+    state.canStart = false;
+    await update();
+    assert.equal(button.disabled, true);
+    assert.equal(upgrade.disabled, true);
+    assert.match(button.textContent, /Resume.*restart required/);
+    assert.match(upgrade.textContent, /Restart coordinator required/);
+    assert.match(runtimeStatus.textContent, /Coordinator restart required.*authorization.*retained/);
+    assert.match(upgradeStatus.textContent, /separate operator action.*explicitly prepare and Resume/);
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """
     subprocess.run(["node", "-e", code], check=True, capture_output=True, text=True)

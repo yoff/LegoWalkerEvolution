@@ -405,12 +405,19 @@ class Archive:
                             (attempt,))
 
     def finish(self, evaluation, result=None, error=None, status="complete", *, claim=None):
+        from .completed_observation import check_completion, require_observation
+
         outcome = TrialOutcome.parse(status, result, error)
         with atomic(self.db):
-            require_claim(self.db, claim or self.work_claim("trial", evaluation), "trial", evaluation)
+            claim = claim or self.work_claim("trial", evaluation)
+            require_claim(self.db, claim, "trial", evaluation)
+            measured = None
+            if result is not None:
+                checked = check_completion(self, evaluation, result, claim=claim)
+                measured = require_observation(self, checked, "trial", evaluation, claim=claim)
             cursor = self.db.execute("""
                 UPDATE evaluations SET status=?,result=?,error=?,completed=? WHERE id=? AND status='running'
-            """, (outcome.state.value, canonical(result) if result is not None else None, error, now(), evaluation))
+            """, (outcome.state.value, measured, error, now(), evaluation))
             if cursor.rowcount != 1:
                 raise AdapterError("Only a running trial can be finalized; existing outcomes are immutable.")
             self._sync_attempt(evaluation)
@@ -564,11 +571,15 @@ class Archive:
                 if row["status"] == "running":
                     self.finish(row["id"], result, claim=claim)
                 else:
+                    from .completed_observation import check_completion, require_observation
+
                     with atomic(self.db):
+                        checked = check_completion(self, row["id"], result, claim=claim, interrupted=True)
+                        measured = require_observation(self, checked, "trial", row["id"], claim=claim)
                         self.db.execute("""
                             UPDATE evaluations SET status='complete',result=?,error=NULL,completed=?
                             WHERE id=? AND status='interrupted' AND result IS NULL
-                        """, (canonical(result), now(), row["id"]))
+                        """, (measured, now(), row["id"]))
                         self._sync_attempt(row["id"])
             else:
                 error = "Interrupted after budget reservation; retry on resume uses the same slot without another charge."
@@ -807,6 +818,7 @@ class Generator:
 
 
 def protocol_definition(generator, library, options, profile):
+    from .completed_observation import FIELD as observation_field, VERSION as observation_version
     from .motor import definition as motor_definition
     from .motion_carry import POLICY as construction_policy
     from .scientific_identity import (RUNTIME_FIELD, RUNTIME_PACKAGES, SCIENTIFIC_SOURCES,
@@ -824,7 +836,7 @@ def protocol_definition(generator, library, options, profile):
     sources = [*sorted((ROOT / "src/LegoWalkers.Core").glob("*.fs")),
                *[Path(__file__).with_name(name) for name in
                  ("bridge.py", "collision.py", "evaluation.py", "joint_tree.py", "spatial_gears.py", "stance_support.py", "motion_carry.py", "motor.py", "payload.py", "ground.py", "schema.py", "evolution.py",
-                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "trial_accounting.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "upgrades.py", "provenance.py", "archive_read.py", "admission.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
+                  "native_episode.py", "discovery.py", "leg_family_migration.py", "population.py", "parallel.py", "trial_accounting.py", "prescreen.py", "pipeline.py", "screening.py", "screening_reports.py", "observations.py", "completed_observation.py", "cycles.py", "qualification.py", "mass_layout.py", "phase_clearance.py", "campaign.py", "preparation.py", "upgrades.py", "provenance.py", "archive_read.py", "admission.py", "simulation_gate.py", "support_surfaces.py", "user_pool.py")],
                ROOT / "src/LegoWalkers.Cli/Program.fs"]
     sources = sorted(set(sources) | {ROOT / name for name in SCIENTIFIC_SOURCES})
     settings = asdict(options)
@@ -846,6 +858,7 @@ def protocol_definition(generator, library, options, profile):
         },
         "versions": {name: runtime["distributions"][name]["version"] for name in RUNTIME_PACKAGES},
         "scientificCompatibility": scientific_contract(version=2),
+        observation_field: observation_version,
         RUNTIME_FIELD: runtime,
         "evaluation": settings, "payloadProfile": profile,
         "qualification": {"policyVersion": qualification_version,

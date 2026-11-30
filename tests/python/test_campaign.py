@@ -203,14 +203,87 @@ def test_failed_background_migration_retains_version_and_can_be_explicitly_retri
 
 def test_restart_marks_preparation_interrupted_without_retrying_or_launching(setup):
     campaign = setup.create()
-    campaign.state["migration"] = {"status": "running", "started": "test", "stage": "Rebuilding", "error": None}
+    before = campaign.history()
+    partial = campaign.root / "versions/v0002"
+    partial.mkdir(parents=True)
+    (partial / "provenance.json").write_text('{"retained":true}')
+    campaign.state["migration"] = {
+        "status": "running", "started": "test", "stage": "Rebuilding", "error": None,
+        "sourceVersion": "v0001", "targetVersion": "v0002"}
     campaign._save()
     restarted = setup.create()
     assert restarted.status()["migration"]["status"] == "failed"
     assert "interrupted" in restarted.status()["migration"]["error"]
     assert restarted.preparation_thread is None
     assert len(restarted.history()["versions"]) == 1 and restarted.status()["remaining"] == 2
+    assert restarted.history() == before
+    assert restarted.status()["migration"]["targetVersion"] == "v0002"
+    assert json.loads((partial / "provenance.json").read_text()) == {"retained": True}
     assert setup.launched == []
+
+
+def test_stale_v1_coordinator_blocks_before_describe_collect_or_build(setup, monkeypatch):
+    from legowalkers_sim import campaign as campaign_module
+    from legowalkers_sim.preparation import CoordinatorFreshness
+    from legowalkers_sim.scientific_identity import scientific_contract
+
+    campaign = setup.create()
+    campaign.coordinator = CoordinatorFreshness(
+        sources={"scientific_identity.py": "v1"}, contracts=[scientific_contract(1)],
+        read_sources=lambda: {"scientific_identity.py": "v2"})
+    before = campaign.history()
+    protocol = (setup.original / "protocol.json").read_bytes()
+    monkeypatch.setattr(campaign, "describe", lambda *args: pytest.fail("Must not describe new v2 inputs"))
+    monkeypatch.setattr(campaign, "build", lambda *args: pytest.fail("Must not build"))
+    monkeypatch.setattr(campaign_module, "prepare", lambda *args, **kwargs: pytest.fail("Must not collect"))
+    for command in (campaign.upgrade, campaign.ensure_latest, campaign.start):
+        with pytest.raises(AdapterError, match="restart"):
+            command()
+    state = campaign.status()
+    assert state["coordinator"]["status"] == "restart-required"
+    assert state["migration"]["status"] == "required" and not state["canStart"]
+    assert campaign.history() == before
+    assert (setup.original / "protocol.json").read_bytes() == protocol
+    assert campaign.preparation_thread is None and setup.launched == []
+
+
+def test_drift_after_build_retains_active_version_accounting_and_partial_provenance(setup):
+    from legowalkers_sim.preparation import CoordinatorFreshness
+
+    campaign = setup.create()
+    sources = {"campaign.py": "startup"}
+    campaign.coordinator = CoordinatorFreshness(sources=sources, read_sources=lambda: dict(sources))
+    before = campaign.history()
+    original_build = campaign.build
+
+    def build(*args):
+        value = original_build(*args)
+        sources["campaign.py"] = "changed"
+        return value
+
+    campaign.build = build
+    with pytest.raises(AdapterError, match="restart"):
+        campaign.ensure_latest()
+    state = campaign.status()
+    assert state["coordinator"]["restartRequired"] and state["migration"]["status"] == "failed"
+    assert state["migration"]["targetVersion"] == "v0002"
+    assert campaign.history() == before
+    assert (campaign.root / "versions/v0002/upgrade.json").exists()
+    assert (campaign.root / "versions/v0002/protocol.json").exists()
+    assert campaign.directory == setup.original and setup.launched == []
+
+
+def test_restart_loads_historical_archive_without_describe_or_preparation(setup, monkeypatch):
+    campaign = setup.create()
+    before = campaign.history()
+    protocol = (setup.original / "protocol.json").read_bytes()
+    monkeypatch.setattr(CampaignController, "_prepare_latest",
+                        lambda *args, **kwargs: pytest.fail("Restart must not prepare"))
+    restarted = setup.create()
+    assert restarted.status()["coordinator"]["status"] == "current"
+    assert restarted.history() == before
+    assert (setup.original / "protocol.json").read_bytes() == protocol
+    assert restarted.preparation_thread is None and setup.launched == []
 
 
 def test_unexpected_preparation_exception_does_not_leave_operation_running(setup, monkeypatch):
@@ -229,6 +302,21 @@ def test_unexpected_preparation_exception_does_not_leave_operation_running(setup
     assert "Unexpected preparation failure" in state["migration"]["error"]
     assert exceptions[0].exc_type is RuntimeError
     assert state["version"] == "v0001" and state["remaining"] == 2 and setup.launched == []
+
+
+def test_empty_message_preparation_exception_retains_exception_name(setup, monkeypatch):
+    campaign = setup.create()
+    before = campaign.history()
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(campaign, "_prepare_latest", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        campaign.ensure_latest()
+    assert campaign.state["migration"]["status"] == "failed"
+    assert campaign.state["migration"]["error"] == "KeyboardInterrupt"
+    assert campaign.history() == before and setup.launched == []
 
 
 def test_source_change_during_preparation_check_cannot_be_marked_ready(setup, monkeypatch):

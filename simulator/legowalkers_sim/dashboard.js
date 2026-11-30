@@ -886,19 +886,24 @@
         canStart = state.canStart !== false;
         const migration = state.migration;
         const preparing = migration?.status === "running";
-        const requiresPreparation = Boolean(state.campaign && (preparing || state.updateAvailable));
+        const restartRequired = state.coordinator?.restartRequired === true;
+        const requiresPreparation = Boolean(state.campaign && (preparing || state.updateAvailable || restartRequired));
         runtimeStatus.textContent = state.campaign
-            ? `Experiment ${state.version}. Simulation capacity: ${state.simulationWorkers}. Screening/preflight capacity: ${state.screeningWorkers ?? 1}. Freeze the runtime before Resume; walker construction runs in the pipeline.`
+            ? restartRequired
+                ? `Experiment ${state.version}. Coordinator restart required. Active frozen results and authorization are retained; restarting does not prepare or start an episode.`
+                : `Experiment ${state.version}. Simulation capacity: ${state.simulationWorkers}. Screening/preflight capacity: ${state.screeningWorkers ?? 1}. Freeze the runtime before Resume; walker construction runs in the pipeline.`
             : state.pinnedRuntime
             ? "This experiment resumes using its verified, frozen implementation."
             : "This experiment uses its recorded evaluation and search policy.";
         upgrade.hidden = false;
-        upgrade.textContent = state.campaign ? preparing ? "Preparation running" : "Prepare runtime" : "Prepare discovery/cycle upgrade";
-        upgrade.disabled = upgrading || preparing || state.running || Boolean(state.campaign &&
+        upgrade.textContent = state.campaign ? restartRequired ? "Restart coordinator required" : preparing ? "Preparation running" : "Prepare runtime" : "Prepare discovery/cycle upgrade";
+        upgrade.disabled = upgrading || restartRequired || preparing || state.running || Boolean(state.campaign &&
             (!state.updateAvailable || (state.rendering.running && (state.rendering.busy ?? true))));
         experimentHistory.hidden = !state.campaign;
         if (state.campaign && !upgrading) {
-            if (preparing) {
+            if (restartRequired) {
+                upgradeStatus.textContent = `${state.coordinator.reason} Restart is a separate operator action; then explicitly prepare and Resume. No trials authorized or started.`;
+            } else if (preparing) {
                 const elapsed = Math.max(0, Math.floor((Date.now()-Date.parse(migration.started))/1000));
                 upgradeStatus.textContent = `${migration.stage}${migration.targetVersion ? ` Target ${migration.targetVersion}.` : ""} Elapsed ${Math.floor(elapsed/60)}m ${elapsed%60}s. No trials started.`;
             } else {
@@ -916,7 +921,7 @@
         }
         button.hidden = false;
         button.disabled = starting || state.running || !canStart;
-        button.textContent = state.running ? "Episode running" : requiresPreparation ? preparing ? "Resume (preparation running)" : "Resume (preparation required)" : !canStart ? "Prepared episode finished"
+        button.textContent = state.running ? "Episode running" : restartRequired ? "Resume (restart required)" : requiresPreparation ? preparing ? "Resume (preparation running)" : "Resume (preparation required)" : !canStart ? "Prepared episode finished"
             : state.remaining > 0 ? `Resume episode (${state.remaining} trials remaining)`
             : state.finiteQueue ? `Run prepared episode (${state.nextEpisodeTrials} trial${state.nextEpisodeTrials === 1 ? "" : "s"})`
             : `Run next episode (${state.nextEpisodeTrials} trial${state.nextEpisodeTrials === 1 ? "" : "s"})`;

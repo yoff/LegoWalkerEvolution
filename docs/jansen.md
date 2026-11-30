@@ -22,6 +22,14 @@ recipe**, not an admitted assembly: crossed-link collisions, rigid chassis
 connections, axial retention and ground clearance still require current
 construction and independent admission. No powered qualification is inherited.
 
+To add it to an existing campaign, use **Breeding workbench → Import a portable
+seed → Four-leg stock Jansen**. Import creates a new, editable source root with
+recorded source hashes; it does not invent a campaign ancestor. Contribute the
+selected version to queue its recipe, then **Prepare runtime** to register its
+founder family. An explicitly started episode performs the ordinary construction
+and exact admission gates before any authorized dynamics. Import, contribution
+and preparation do not authorize trials or confer qualification.
+
 ## Canonical one-leg fixture
 
 The `jansen` motion example expresses Theo Jansen's canonical planar linkage

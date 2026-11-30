@@ -60,6 +60,34 @@ def test_jansen_seed_materializes_and_enters_the_native_queue_without_trials(tmp
     assert len(genome["legFamilies"][0]["instances"]) == 4
 
 
+@pytest.mark.integration
+def test_jansen_import_creates_a_workbench_founder_without_trials_or_inherited_fitness(tmp_path):
+    from legowalkers_sim.evolution import Archive, Generator
+    from legowalkers_sim.workbench import Workbench
+
+    generator = Generator(ROOT / ".tools/dotnet/dotnet",
+                          ROOT / "src/LegoWalkers.Cli/bin/Debug/net10.0/LegoWalkers.Cli.dll")
+    if not all(Path(path).is_file() for path in generator.command):
+        pytest.skip("Build the F# CLI for portable Jansen import.")
+    store = Workbench(tmp_path / "workbench")
+    imported = store.import_seed(ROOT / "seeds/recommended", "jansen-four", "Jansen", "Builder", generator)
+    node, = store.state()["nodes"]
+    assert node["id"] == imported["node"] and node["parent"] is None
+    assert node["summary"]["portableSeed"]["id"] == "jansen-four"
+    assert not node["summary"]["fitnessImported"] and store.state()["contributions"] == []
+    genome = json.loads((store.candidate(imported["node"]) / "realization.json").read_text())
+    assert len(genome["feet"]) == 4 and len(genome["legFamilies"][0]["instances"]) == 4
+    source = Archive(node["source_archive"])
+    try:
+        assert source.db.execute("SELECT budget FROM run").fetchone()[0] == 0
+        assert source.counts() == {} and source.outcomes() == []
+    finally:
+        source.db.close()
+    repeated = store.import_seed(ROOT / "seeds/recommended", "jansen-four", "Another Jansen workspace", "Builder", generator)
+    copied = next(row for row in store.state()["nodes"] if row["id"] == repeated["node"])
+    assert (copied["source_archive"], copied["source_birth"]) == (node["source_archive"], node["source_birth"])
+
+
 @pytest.mark.parametrize("problem", ["tamper", "selection", "existing"])
 def test_materialization_rejects_changed_inputs_unknown_ids_or_existing_output(tmp_path, problem):
     population = portable(tmp_path)

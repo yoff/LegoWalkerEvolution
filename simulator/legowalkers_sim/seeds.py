@@ -13,8 +13,8 @@ from .evolution import Generator, ROOT
 from .native_episode import _queue
 
 
-def materialize(population, output, generator, selected=None):
-    population, output = Path(population).resolve(), Path(output).resolve()
+def catalog(population=ROOT / "seeds/recommended"):
+    population = Path(population).resolve()
     descriptor = population / "population.json"
     data = json.loads(descriptor.read_text())
     entries = data.get("seeds")
@@ -23,6 +23,14 @@ def materialize(population, output, generator, selected=None):
     ids = [entry["id"] for entry in entries]
     if len(set(ids)) != len(ids):
         raise AdapterError("Portable seed IDs must be unique.")
+    return entries
+
+
+def materialize(population, output, generator, selected=None):
+    population, output = Path(population).resolve(), Path(output).resolve()
+    descriptor = population / "population.json"
+    entries = catalog(population)
+    ids = [entry["id"] for entry in entries]
     if selected is not None and (not selected or not set(selected) <= set(ids)):
         raise AdapterError("Requested seed IDs must belong to the portable population.")
     if output.exists():

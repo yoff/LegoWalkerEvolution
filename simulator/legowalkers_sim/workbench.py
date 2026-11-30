@@ -59,6 +59,14 @@ def comparison(parent, child):
     }
 
 
+def portable_source(db, archive, birth):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='portable_seed_imports'").fetchone():
+        return None
+    row = db.execute("SELECT provenance FROM portable_seed_imports WHERE source_archive=? AND source_birth=?",
+                     (archive, birth)).fetchone()
+    return json.loads(row[0]) if row is not None else None
+
+
 class Workbench:
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -81,6 +89,9 @@ class Workbench:
                     phase TEXT NOT NULL,status TEXT NOT NULL,detail TEXT NOT NULL,
                     outcomes TEXT NOT NULL,report TEXT,pid INTEGER NOT NULL,
                     started TEXT NOT NULL,completed TEXT);
+                CREATE TABLE IF NOT EXISTS portable_seed_imports(
+                    source_archive TEXT PRIMARY KEY,source_birth INTEGER NOT NULL,
+                    provenance TEXT NOT NULL);
             """)
 
     @contextlib.contextmanager
@@ -156,7 +167,50 @@ class Workbench:
             if changed.rowcount != 1:
                 raise AdapterError("The contribution check is no longer running.")
 
-    def fork(self, archive, birth, label, author):
+    def import_seed(self, population, seed, label, author, generator):
+        from .seeds import catalog, materialize
+        from .native_episode import native_protocol, stage_native
+
+        label, author = text(label, "Workspace name", 100), text(author, "Contributor", 80)
+        population = Path(population).resolve()
+        population_hash = hashlib.sha256((population / "population.json").read_bytes()).hexdigest()
+        entries = catalog(population)
+        entry = next((entry for entry in entries if entry["id"] == seed), None)
+        if entry is None:
+            raise AdapterError("Select a portable seed from the current catalog.")
+        imported = self.root / "imports" / uuid.uuid4().hex
+        output = imported / "source"
+        materialize(population, output, generator, [seed])
+        descriptor = json.loads((output / "seeds.json").read_text())
+        if descriptor["sourcePopulationSha256"] != population_hash:
+            raise AdapterError("Portable population changed during import; retry from the current catalog.")
+        provenance = {"id": seed, "label": entry.get("label", seed),
+                      "populationSha256": descriptor["sourcePopulationSha256"],
+                      "files": entry["sha256"]}
+        summary, _ = _queue(output / seed)
+        candidate, = summary["generated"]
+        manifest = load_manifest(output / seed / candidate["directory"] / "manifest.json")
+        with locked(self.root / "imports"):
+            with self.connect() as db:
+                origins = db.execute("SELECT source_archive,source_birth FROM portable_seed_imports").fetchall()
+            for origin in origins:
+                previous = Path(origin["source_archive"]) / "designs" / candidate["genotypeId"] / "candidate/manifest.json"
+                if previous.is_file() and json.loads(previous.read_text())["simulator"] == manifest["simulator"]:
+                    forked = self.fork(origin["source_archive"], origin["source_birth"], label, author)
+                    shutil.rmtree(imported)
+                    return forked
+            archive = Archive(imported / "archive")
+            try:
+                archive.initialize(native_protocol({
+                    "grammarVersion": "technic-motion-v3", "purpose": "portable-source-only-v1",
+                    "portableSeed": provenance}, output), 0, 0, False)
+                stage_native(archive, output)
+                birth, = archive.db.execute("SELECT id FROM births").fetchone()
+            finally:
+                archive.db.close()
+            return self.fork(imported / "archive", birth, label, author, portable_seed=provenance)
+
+    def fork(self, archive, birth, label, author, *, portable_seed=None):
         label, author = text(label, "Workspace name", 100), text(author, "Contributor", 80)
         if type(birth) is not int or birth <= 0:
             raise AdapterError("A positive birth number is required.")
@@ -180,10 +234,16 @@ class Workbench:
                 shutil.copy2(image, target / image.name)
             summary = {"operation": "fork", "sourceArchive": str(archive), "sourceBirth": birth,
                        "genotypeId": manifest["motion"]["genotypeId"], "dynamicTrials": 0}
+            if portable_seed is not None:
+                portable_seed = {**portable_seed, "node": node}
+                summary.update(operation="import-portable-seed", portableSeed=portable_seed, fitnessImported=False)
             with self.connect() as db:
                 db.execute("INSERT INTO workspaces VALUES(?,?,?,?,?)", (workspace, label, author, now(), node))
                 db.execute("INSERT INTO nodes VALUES(?,?,NULL,'kept',?,?,?,?)",
                            (node, workspace, canonical(summary), now(), str(archive), birth))
+                if portable_seed is not None:
+                    db.execute("INSERT INTO portable_seed_imports VALUES(?,?,?)",
+                               (str(archive), birth, canonical(portable_seed)))
         return {"workspace": workspace, "node": node}
 
     def rebase(self, node, archive, birth):
@@ -309,6 +369,10 @@ class Workbench:
             if db.execute("SELECT 1 FROM contribution_checks WHERE status='running'").fetchone():
                 raise AdapterError("A contribution check is already running. Continue editing; wait before submitting another.")
             self._contribution_eligibility(db, node, target_archive)
+            origin = self.node(db, node)
+            portable = portable_source(db, origin["source_archive"], origin["source_birth"])
+            if portable is not None and target_archive is None:
+                raise AdapterError("Portable sources require a motion-first campaign target.")
             candidate = self.candidate(node)
             _, files = _queue(candidate.parent)
             stored = [{**gate, "source": "saved-generation"}
@@ -321,22 +385,32 @@ class Workbench:
         finished = False
         phase = "checking"
         try:
-            self._check_progress(check, phase,
-                "Reconstructing LEGO parts, connectors and rigid bodies; checking mass layout, initial collisions "
-                "and hinge closure at time zero. These are combined static gates, not a walking simulation.")
             validation_root = self.root / "validations" / node
-            validation = screen_batch(candidate.parent, validation_root / check,
-                                      library, max_checks=1, payload_profile=payload_profile)
-            report, = validation["results"]
-            outcomes = [{**gate, "source": "saved-generation" if gate["gate"] in GATE_ORDER else "admission-check"}
-                        for gate in report.get("gates", stored)]
-            ready = report["status"] == "ready-for-dynamics" or (
-                report["status"] == "duplicate" and report.get("previousStatus") == "ready-for-dynamics")
-            self._check_progress(check, phase, "Static gate results received; saving validation evidence.",
+            if portable is not None:
+                outcomes = [*stored, {"gate": "independent-admission", "outcome": "not-run",
+                    "code": "current-construction-required", "source": "admission-check",
+                    "detail": "Portable motion recipe only. Prepare runtime, then explicitly resume for construction and exact admission."}]
+                validation = {"results": [{"status": "queued-for-construction",
+                    "genotypeId": load_manifest(candidate / "manifest.json")["motion"]["genotypeId"],
+                    "gates": outcomes}], "counts": {"dynamicTrials": 0}}
+            else:
+                self._check_progress(check, phase,
+                    "Reconstructing LEGO parts, connectors and rigid bodies; checking mass layout, initial collisions "
+                    "and hinge closure at time zero. These are combined static gates, not a walking simulation.")
+                validation = screen_batch(candidate.parent, validation_root / check,
+                                          library, max_checks=1, payload_profile=payload_profile)
+                report, = validation["results"]
+                outcomes = [{**gate, "source": "saved-generation" if gate["gate"] in GATE_ORDER else "admission-check"}
+                            for gate in report.get("gates", stored)]
+                ready = report["status"] == "ready-for-dynamics" or (
+                    report["status"] == "duplicate" and report.get("previousStatus") == "ready-for-dynamics")
+            self._check_progress(check, phase,
+                                 "Saving source-only queue evidence." if portable is not None else
+                                 "Static gate results received; saving validation evidence.",
                                  outcomes=outcomes)
             write_json(validation_root / "latest.json", validation)
             report_url = f"/workbench-assets/{node}/contribution-validation.json"
-            if not ready:
+            if portable is None and not ready:
                 from .screening_reports import rejection_detail
                 detail = "Contribution failed static validation: " + rejection_detail(report)
                 self._check_progress(check, phase, detail, status="rejected", outcomes=outcomes, report=report_url)
@@ -344,7 +418,9 @@ class Workbench:
                 raise AdapterError(detail)
             phase = "admitting"
             self._check_progress(check, phase,
-                "Static checks passed. Waiting for any workspace edit, then rechecking the unchanged submitted "
+                ("Portable source queued for current construction; no physical admission is claimed. "
+                 if portable is not None else "Static checks passed. ") +
+                "Waiting for any workspace edit, then rechecking the unchanged submitted "
                 "version and pool eligibility before admission.", outcomes=outcomes, report=report_url)
             # Only the final commit waits for the workspace lock; reconstruction never owns it.
             with (self.root / ".runner.lock").open("a") as handle:
@@ -360,14 +436,19 @@ class Workbench:
                             active=1,validation=excluded.validation,files=excluded.files""",
                             (contribution, node, label, author, note, canonical(validation), canonical(files), now()))
                         db.execute("UPDATE nodes SET status='kept' WHERE id=?", (node,))
-                        db.execute("""UPDATE contribution_checks SET phase='admitted',status='complete',detail=?,
+                        db.execute("""UPDATE contribution_checks SET phase=?,status='complete',detail=?,
                             completed=? WHERE id=?""",
-                            ("Admitted without fitness. Evaluation requires an explicitly resumed episode; no trial was spent.",
+                            ("queued" if portable is not None else "admitted",
+                             ("Source recipe queued without fitness or physical admission. Prepare runtime before resuming."
+                              if portable is not None else
+                              "Admitted without fitness. Evaluation requires an explicitly resumed episode; no trial was spent."),
                              now(), check))
                 finally:
                     fcntl.flock(handle, fcntl.LOCK_UN)
             finished = True
-            return {"contribution": contribution, "status": "unmeasured", "dynamicTrials": 0, "check": check}
+            return {"contribution": contribution,
+                    "status": "queued-for-construction" if portable is not None else "unmeasured",
+                    "dynamicTrials": 0, "check": check}
         finally:
             if not finished:
                 error = sys.exc_info()[1]
@@ -382,7 +463,12 @@ class Workbench:
             from .user_pool import founder_origins
             archive = Archive(target_archive)
             try:
-                if _origin(source["source_archive"], source["source_birth"]) not in founder_origins(archive):
+                portable = portable_source(db, source["source_archive"], source["source_birth"])
+                if portable is not None:
+                    from .motion_carry import POLICY as motion_policy
+                    if archive.protocol().get("nativeDiscovery", {}).get("motionCarryForward") != motion_policy:
+                        raise AdapterError("Portable founders require a motion-first construction campaign.")
+                elif _origin(source["source_archive"], source["source_birth"]) not in founder_origins(archive):
                     raise AdapterError("Source founder family is not retained; rebase this saved design onto a current campaign candidate.")
             finally:
                 archive.db.close()

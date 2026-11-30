@@ -40,6 +40,23 @@ def test_workbench_http_fork_branch_assets_and_authorization_do_not_start_simula
         try:
             initial = get("/api/workbench")
             assert initial["workspaces"] == [] and initial["sources"]
+            assert any(seed["id"] == "jansen-four" for seed in initial["portableSeeds"])
+            from legowalkers_sim.evolution import ROOT
+            from legowalkers_sim.workbench import Workbench
+            imports = []
+            monkeypatch.setattr(Workbench, "import_seed",
+                                lambda self, population, seed, label, author, generator:
+                                imports.append((population, seed, label, author)) or {"dynamicTrials": 0})
+            portable = {"csrfToken": controller.token, "action": "import-seed",
+                        "seed": "jansen-four", "label": "Jansen", "author": "Builder"}
+            with pytest.raises(HTTPError) as error:
+                post({**portable, "csrfToken": "wrong"})
+            assert error.value.code == 403
+            with pytest.raises(HTTPError) as error:
+                post({**portable, "population": "/arbitrary/source"})
+            assert error.value.code == 409
+            assert post(portable)["dynamicTrials"] == 0
+            assert imports == [(ROOT / "seeds/recommended", "jansen-four", "Jansen", "Builder")]
             source = initial["sources"][0]
             request = {"csrfToken": controller.token, "action": "fork", "version": source["version"],
                        "birth": source["birth"], "label": "HTTP workspace", "author": "<script>not markup</script>"}
@@ -88,6 +105,7 @@ def test_workbench_http_fork_branch_assets_and_authorization_do_not_start_simula
                 assert 'id="contribution-target"' in page
                 assert 'id="contribution-message"' in page and "User-contributed pool" in page
                 assert 'id="rebase-form"' in page and 'id="rebase-source"' in page
+                assert 'id="import-seed-form"' in page and 'id="portable-seed"' in page
                 assert "<script>not markup</script>" not in page
             with urlopen(base + "/workbench.js") as response:
                 assert response.status == 200 and "javascript" in response.headers["Content-Type"]

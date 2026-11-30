@@ -22,6 +22,20 @@ Motion diagrams are kinematic; assembly previews are static. Source measurements
   </form>
 </section>
 <section class="panel">
+  <h2>Import a portable seed</h2>
+  <form id="import-seed-form">
+    <label>Portable seed <select id="portable-seed" required></select></label>
+    <label>Workspace name <input id="import-workspace-name" maxlength="100" required placeholder="My new founder"></label>
+    <label>Contributor <input id="import-author" maxlength="80" required placeholder="Your name or handle"></label>
+    <button>Import seed</button>
+  </form>
+  <p>Imports create an editable source root, not a descendant of an unrelated robot.
+    Re-importing the same lowered robot reuses its founder identity. Source hashes and later edits remain
+    in its ancestry; no fitness is imported. Contribute the selected version to queue its motion recipe,
+    then Prepare runtime to register its founder family. Only an explicitly started episode performs current
+    construction, independent admission and any authorized powered evaluation.</p>
+</section>
+<section class="panel">
   <h2>Persistent workspaces and branches</h2>
   <label>Workspace <select id="workspace"></select></label>
   <h3>Version tree</h3>

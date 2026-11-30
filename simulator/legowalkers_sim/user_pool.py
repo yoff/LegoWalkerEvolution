@@ -11,13 +11,40 @@ import sqlite3
 from .bridge import AdapterError, load_manifest
 from .evolution import canonical, evidence_invalidation, now
 
-POLICY = {"version": "user-population-v5", "capacity": 12, "parentProbability": .2,
+POLICY = {"version": "user-population-v6", "capacity": 12, "parentProbability": .2,
+          "portableSeeds": "Explicit source-only roots; preparation registers new founder families before current construction and exact admission.",
           "selection": "Uniform active admitted contributions, before measured-parent tournaments; "
                        "diagnostic repairs retain priority. Contributions never acquire invented fitness.",
           "admission": "Snapshot motion/control intent; current bounded paired-foot, ground-reserved construction and exact validation per immutable version.",
           "evaluation": "Contribution admission shares screening capacity with ordinary candidates; ready unmeasured contributions queue before offspring. Normal gates and existing authorized slots apply. "
                         "Existing measurements and attempted designs are not repeated.",
           "budget": "No dynamic authorization from edits, contributions or admissions."}
+
+
+def pending_portable_founders(directory):
+    directory = Path(directory).resolve()
+    marker = directory / "campaign-version.json"
+    if not marker.exists():
+        return []
+    campaign = Path(json.loads(marker.read_text())["campaign"]).resolve()
+    registry = campaign / "user-workbench/workbench.sqlite3"
+    if not registry.exists():
+        return []
+    with contextlib.closing(sqlite3.connect(f'{registry.as_uri()}?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='portable_seed_imports'").fetchone():
+            return []
+        imported = set(db.execute("""SELECT DISTINCT p.source_archive,p.source_birth
+            FROM contributions c JOIN nodes n ON n.id=c.node
+            JOIN portable_seed_imports p ON p.source_archive=n.source_archive AND p.source_birth=n.source_birth
+            WHERE c.active=1"""))
+    if not imported:
+        return []
+    from .campaign import database
+    from .upgrades import _origin
+    with database(directory) as db:
+        roots = db.execute("SELECT id FROM births WHERE parent IS NULL AND status!='duplicate'").fetchall()
+    retained = {_origin(directory, row["id"]) for row in roots}
+    return sorted(imported - retained)
 
 
 def status(directory):
@@ -58,6 +85,8 @@ def queue(archive, *, startup_batch=None):
     from .native_episode import _freeze_batch
     from .upgrades import _origin
 
+    if pending_portable_founders(archive.directory):
+        raise AdapterError("Prepare runtime to register new portable founder families before resuming.")
     archive.db.executescript("""
         CREATE TABLE IF NOT EXISTS user_pool_entries(
             contribution TEXT PRIMARY KEY,birth INTEGER,status TEXT NOT NULL,

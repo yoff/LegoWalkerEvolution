@@ -115,6 +115,27 @@ def test_resume_requires_explicit_preparation_and_never_migrates(setup, monkeypa
     assert len(setup.launched) == 1
 
 
+def test_new_portable_founders_force_preparation_even_with_an_unchanged_implementation(setup, monkeypatch):
+    from legowalkers_sim import user_pool
+
+    campaign = setup.create()
+    campaign.ensure_latest()
+    source = campaign.directory
+    before = campaign.history()
+    assert not campaign.status()["updateAvailable"]
+    monkeypatch.setattr(user_pool, "pending_portable_founders",
+                        lambda directory: [("portable-source", 1)] if Path(directory) == source else [])
+    assert campaign.status()["updateAvailable"] and not campaign.status()["canStart"]
+    with pytest.raises(AdapterError, match="Explicitly prepare"):
+        campaign.start()
+    assert setup.launched == []
+    assert campaign.ensure_latest()["updated"]
+    assert campaign.directory != source and not campaign.status()["updateAvailable"]
+    after = campaign.history()
+    assert (after["used"], after["budget"]) == (before["used"], before["budget"])
+    assert setup.launched == []
+
+
 def test_background_migration_keeps_status_responsive_blocks_resume_and_shares_no_authorization(setup):
     campaign = setup.create()
     entered, release = threading.Event(), threading.Event()

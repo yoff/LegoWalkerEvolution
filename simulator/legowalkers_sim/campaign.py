@@ -316,6 +316,8 @@ class CampaignController:
                     "budget": sum(v["budget"]-v["inheritedAllowance"] for v in versions)}
 
     def status(self):
+        from .user_pool import pending_portable_founders
+
         with self.mutex:
             migrating = self.state.get("migration", {}).get("status") == "running"
             state = self.active.status(automatic_previews=not migrating)
@@ -328,12 +330,15 @@ class CampaignController:
             state["pipeline"]["qualified"] = recent_qualified(qualified)
             history = self.history()
             remaining = history["budget"]-history["used"]
-            update_available = self.stamp != self._stamp()
+            pending_founders = pending_portable_founders(self.directory)
+            update_available = self.stamp != self._stamp() or bool(pending_founders)
             migration = dict(self.state.get("migration", {
                 "status": "required", "stage": "Prepare the current implementation before resuming.",
                 "error": self.state.get("lastUpdateError")}))
             if migration["status"] == "ready" and update_available:
-                migration.update(status="required", stage="Implementation changed; explicit preparation is required.")
+                migration.update(status="required", stage=(
+                    "New portable founder inputs require explicit preparation." if pending_founders else
+                    "Implementation changed; explicit preparation is required."))
             state.update(campaign=history["id"], version=self.state["active"],
                          versionUsed=state["used"], versionBudget=state["budget"],
                          used=history["used"], budget=history["budget"], remaining=remaining,
@@ -382,6 +387,8 @@ class CampaignController:
                 self._finish_migration("failed", "Unexpected preparation failure; see the dashboard process log.")
 
     def ensure_latest(self, *, additional_parents=(), authorization=0):
+        from .user_pool import pending_portable_founders
+
         with self.preparation_lock, locked(self.root):
             with self.mutex:
                 source = self.directory
@@ -398,7 +405,8 @@ class CampaignController:
                     self.state["lastUpdateError"] = str(error)
                     self._save()
                 raise
-            if not additional_parents and runtime_identity(requested) == runtime_identity(definition(source)):
+            if (not additional_parents and not pending_portable_founders(source)
+                    and runtime_identity(requested) == runtime_identity(definition(source))):
                 with self.mutex:
                     self.stamp = self._stamp()
                     if self.state.get("lastUpdateError"):
@@ -470,10 +478,12 @@ class CampaignController:
                 raise
 
     def start(self):
+        from .user_pool import pending_portable_founders
+
         with self.mutex:
             if self.state.get("migration", {}).get("status") == "running":
                 raise AdapterError("Preparation is running; wait for Ready before resuming.")
-            if self.stamp != self._stamp():
+            if self.stamp != self._stamp() or pending_portable_founders(self.directory):
                 raise AdapterError("Explicitly prepare the current implementation before resuming; Resume never rebuilds or migrates.")
             return {**self.active.start(), "version": self.state["active"]}
 

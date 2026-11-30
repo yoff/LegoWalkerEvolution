@@ -118,6 +118,8 @@ def _population_seeds(sources):
 
 
 def _contribution_seeds(directory):
+    from .workbench import portable_source
+
     marker = directory / "campaign-version.json"
     if not marker.exists():
         return []
@@ -128,7 +130,11 @@ def _contribution_seeds(directory):
     with contextlib.closing(sqlite3.connect(f'{registry.as_uri()}?mode=ro', uri=True)) as db:
         entries = db.execute("""SELECT DISTINCT n.source_archive,n.source_birth FROM contributions c
             JOIN nodes n ON n.id=c.node WHERE c.active=1 ORDER BY n.source_archive,n.source_birth""").fetchall()
+        portable = {(source, birth): portable_source(db, source, birth) for source, birth in entries}
     seeds = []
+    with contextlib.closing(sqlite3.connect(f'{(directory / "archive.sqlite3").as_uri()}?mode=ro', uri=True)) as db:
+        retained = {row[1]: row[0] for row in db.execute(
+            "SELECT id,design FROM births WHERE parent IS NULL AND status!='duplicate' ORDER BY id DESC")}
     for source, birth in entries:
         if not (Path(source) / "archive.sqlite3").is_file():
             raise AdapterError("An active contribution's founder archive is unavailable.")
@@ -139,8 +145,13 @@ def _contribution_seeds(directory):
             if row is None:
                 raise AdapterError("An active contribution's founder birth is unavailable.")
             origin = _origin(source, birth)
-            seeds.append({**dict(row), "result": None, "family": origin, "founder": list(origin),
-                          "sourceArchive": str(Path(source).resolve()), "measured": False})
+            seed = {**dict(row), "result": None, "family": origin, "founder": list(origin),
+                    "sourceArchive": str(Path(source).resolve()), "measured": False}
+            if portable[source, birth] is not None:
+                seed["portableSeed"] = portable[source, birth]
+                if row["design"] in retained:
+                    seed.update(birth=retained[row["design"]], sourceArchive=str(directory))
+            seeds.append(seed)
         finally:
             archive.db.close()
     return seeds
@@ -196,6 +207,8 @@ def prepare(directory, *, target=None, sources=None, generator=None, additional_
         parents.append({"seed": name, "sourceBirth": row["birth"], "sourceDesign": row["design"],
                         "sourceArchive": row["sourceArchive"], "founder": row["founder"],
                         "historicalMeasurement": row["measured"]})
+        if "portableSeed" in row:
+            parents[-1]["portableSeed"] = row["portableSeed"]
     descriptor = {"schemaVersion": 1, "batches": [parent["seed"] for parent in parents]}
     if extra:
         extra_ids = {row["design"] for row in extra}

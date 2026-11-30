@@ -76,6 +76,8 @@
     const linkedSource = state.sources.find(s => s.version === params.get("version") && String(s.birth) === params.get("birth"));
     const sourceValue = linkedSource ? `${linkedSource.version}:${linkedSource.birth}` : $("source").value;
     options($("source"), state.sources.map(s => [`${s.version}:${s.birth}`, s.label]), sourceValue);
+    options($("portable-seed"), state.portableSeeds.map(seed =>
+      [seed.id, `${seed.label} (${seed.logicalFeet} feet)`]), $("portable-seed").value);
     options($("rebase-source"), state.sources.filter(s => s.version === state.activeVersion)
       .map(s => [`${s.version}:${s.birth}`, s.label]), $("rebase-source").value);
     options($("workspace"), state.workspaces.map(w => [w.id, `${w.label} - ${w.author}`]), workspace || $("workspace").value);
@@ -120,7 +122,9 @@
   }
   function versionLabel(node) {
     const nodes = state.nodes.filter(n => n.workspace === node.workspace);
-    return `Version ${nodes.findIndex(n => n.id === node.id) + 1}: ${node.parent ? node.summary.operation : "original fork"} (${node.id.slice(0, 8)})`;
+    const operation = node.parent || node.summary.operation === "import-portable-seed"
+      ? node.summary.operation : "original fork";
+    return `Version ${nodes.findIndex(n => n.id === node.id) + 1}: ${operation} (${node.id.slice(0, 8)})`;
   }
   function versionTree() {
     const workspace = state.workspaces.find(w => w.id === $("workspace").value);
@@ -161,7 +165,7 @@
       }
       return list;
     };
-    $("version-tree").replaceChildren(nodes.length ? branch(null) : element("p", "Fork a candidate to start a version tree."));
+    $("version-tree").replaceChildren(nodes.length ? branch(null) : element("p", "Fork a candidate or import a portable seed to start a version tree."));
   }
   function updateContributionButton() {
     $("contribute-submit").disabled = busy || contributing || checks.some(check => check.status === "running") ||
@@ -186,11 +190,12 @@
       const title = `${check.label} - ${node ? versionLabel(node) : check.node.slice(0, 8)}`;
       const article = element("article");
       article.append(element("h3", title), element("p", `Exact checked version: ${check.node}`));
-      const phase = check.phase === "admitted" ? stages.length : stages.findIndex(stage => stage[0] === check.phase);
+      const queued = check.phase === "queued";
+      const phase = check.phase === "admitted" || queued ? stages.length : stages.findIndex(stage => stage[0] === check.phase);
       const list = element("ol");
       list.className = "check-stages";
       stages.forEach(([id, label], index) => {
-        const status = index < phase ? "complete" : index === phase
+        const status = queued && id === "checking" ? "not-run" : index < phase ? "complete" : index === phase
           ? check.status === "running" ? "running" : check.status : "pending";
         const item = element("li", `${label}: ${status}`);
         item.className = status;
@@ -198,7 +203,8 @@
       });
       const elapsed = check.elapsedSeconds ?? Math.max(0, (Date.now() - check.started) / 1000);
       const duration = element("p", `${Math.floor(elapsed)} seconds elapsed. ${check.status === "complete"
-        ? "Admitted without fitness; no trial spent." : "Not admitted until every required stage completes. No physics trials."}`);
+        ? queued ? "Source recipe queued; not physically admitted. No trial spent."
+          : "Admitted without fitness; no trial spent." : "Not admitted until every required stage completes. No physics trials."}`);
       duration.setAttribute("aria-live", "off");
       article.append(list, element("p", check.detail), duration);
       if (check.screening) {
@@ -366,7 +372,7 @@
     filterEdits();
     $("comparison").replaceChildren();
     if (!selected) {
-      $("node-info").textContent = "Fork a candidate to begin, or resume an existing workspace.";
+      $("node-info").textContent = "Fork a candidate, import a portable seed, or resume an existing workspace.";
       $("evidence").textContent = "";
       return;
     }
@@ -642,6 +648,16 @@
       await refresh(value.workspace, value.node);
     });
   };
+  $("import-seed-form").onsubmit = event => {
+    event.preventDefault();
+    run(async () => {
+      const value = await action("import-seed", {seed: $("portable-seed").value,
+        label: $("import-workspace-name").value, author: $("import-author").value});
+      localStorage.setItem("walker-workbench-author", $("import-author").value);
+      await refresh(value.workspace, value.node);
+      message("Portable source imported into a founder workspace. Inspect or edit it, then contribute; no admission, fitness or trial authorization was imported.");
+    });
+  };
   $("workspace").onchange = () => run(async () => { populateNodes(); await showNode(); });
   $("rebase-form").onsubmit = event => {
     event.preventDefault();
@@ -690,7 +706,7 @@
       renderContributionChecks();
       notice.textContent = `Checking ${label}. Keep evolving: new drafts are separate from this exact submitted version. No physics steps.`;
       try {
-        await action("contribute", values);
+        const submitted = await action("contribute", values);
         const value = await json("/api/workbench");
         state = value;
         checks = value.checks || [];
@@ -700,7 +716,9 @@
         contributionTarget();
         renderContributionChecks();
         updateControls();
-        notice.textContent = `${label} admitted without a fitness score. At the next explicit episode, it queues for evaluation within the existing trial allowance and becomes available as a parent.`;
+        notice.textContent = submitted.status === "queued-for-construction"
+          ? `${label} queued as a source recipe, not physically admitted. Prepare runtime to register its founder family, then explicitly start an episode for current construction and independent admission. No trial was authorized.`
+          : `${label} admitted without a fitness score. At the next explicit episode, it queues for evaluation within the existing trial allowance and becomes available as a parent.`;
         if (!busy) message(notice.textContent);
       } catch (error) {
         notice.textContent = `${label}: ${error.message}`;
@@ -714,6 +732,7 @@
     });
   };
   $("author").value = localStorage.getItem("walker-workbench-author") || "";
+  $("import-author").value = $("author").value;
   run(() => refresh());
   pollChecks();
 })();

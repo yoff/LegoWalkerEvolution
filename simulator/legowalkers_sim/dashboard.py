@@ -481,7 +481,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 self.json_response(200, store.edits(query["edits"][0], generator))
             else:
                 from .user_pool import status as user_status
+                from .seeds import catalog
                 self.json_response(200, {**store.state(), "sources": self.workbench_sources(),
+                                         "portableSeeds": catalog(),
                                          "activeVersion": (self.server.controller.state["active"]
                                                            if isinstance(self.server.controller, CampaignController)
                                                            else active.directory.name),
@@ -635,13 +637,16 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def workbench_action(self, value):
         store, generator, active = self.workbench()
         action = value.get("action")
-        fields = {"fork": {"version", "birth", "label", "author"}, "apply": {"node", "edit"},
+        fields = {"fork": {"version", "birth", "label", "author"},
+                  "import-seed": {"seed", "label", "author"}, "apply": {"node", "edit"},
                   "rebase": {"node", "version", "birth"},
                   "preview": {"node", "edit"},
                   "keep": {"node"}, "checkout": {"node"}, "discard": {"node"}, "render": {"node"},
                   "contribute": {"node", "label", "author", "note"}, "withdraw": {"contribution"}}
         if not isinstance(action, str) or action not in fields or set(value) != fields[action] | {"csrfToken", "action"}:
             raise AdapterError("Invalid workbench action fields.")
+        if action == "import-seed":
+            return store.import_seed(ROOT / "seeds/recommended", value["seed"], value["label"], value["author"], generator)
         if action == "fork":
             controller = self.server.controller
             if isinstance(controller, CampaignController):

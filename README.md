@@ -78,6 +78,14 @@ parallelism if construction or screening is expensive.
 Animation rendering controls sit above the pipeline; rendering uses saved poses
 and spends no simulation trials.
 
+For a new founder such as Jansen, open **Breeding workbench → Import a portable
+seed**, choose `jansen-four`, and name the workspace. Inspect or edit the imported
+root, then **Contribute the selected version**. Portable contributions are queued
+motion recipes, not physical admission or inherited fitness. **Prepare runtime**
+registers their new founder families while retaining existing ancestry and
+unused allowance. Only a subsequent explicitly started episode performs current
+construction, independent admission and authorized powered evaluation.
+
 To start with only the balanced L:
 
 ```sh

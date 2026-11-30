@@ -2,6 +2,7 @@ import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 import random
+import shutil
 import threading
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
@@ -36,14 +37,15 @@ class Manual(Proposals):
 
 
 @pytest.fixture
-def environment(tmp_path, monkeypatch):
+def environment(tmp_path, monkeypatch, request):
     source, _ = native_fixture(tmp_path)
     archive = Archive(tmp_path / "archive")
     seed = next(seed for seed in range(100) if random.Random(
         f'{user_pool.POLICY["version"]}:{seed}:0').random() < .2)
     definition = native_protocol(protocol(), source, discover=True)
     definition["nativeDiscovery"] = dict(definition["nativeDiscovery"])
-    definition["nativeDiscovery"].pop("motionCarryForward")
+    if not getattr(request, "param", False):
+        definition["nativeDiscovery"].pop("motionCarryForward")
     archive.initialize(definition, 4, seed, False)
     stage_native(archive, source)
     archive.finish(archive.reserve(1), result(qualified=True))
@@ -67,6 +69,170 @@ def environment(tmp_path, monkeypatch):
 
 def fork(store, archive):
     return store.fork(archive.directory, 1, "Interesting branch", "Test contributor")
+
+
+@pytest.fixture
+def imported_seed(environment, tmp_path, monkeypatch):
+    from legowalkers_sim import seeds
+    from test_seeds import portable
+
+    store, archive, generator, _ = environment
+    (tmp_path / "portable").mkdir()
+    population = portable(tmp_path / "portable")
+    generated = tmp_path / "portable-export"
+    original = archive.directory / "designs" / archive.db.execute(
+        "SELECT design FROM births WHERE id=1").fetchone()[0] / "candidate"
+    exported = generator.propose_native(original, generated, 0, 0, 1)
+    candidate = generated / exported["generated"][0]["directory"]
+    descriptor = json.loads((population / "population.json").read_text())
+    for name in ("program.json", "realization.json"):
+        shutil.copy2(candidate / name, population / "example" / name)
+        descriptor["seeds"][0]["sha256"][name] = hashlib.sha256((candidate / name).read_bytes()).hexdigest()
+    write_json(population / "population.json", descriptor)
+
+    def export(command, **kwargs):
+        output = Path(command[command.index("--output") + 1])
+        shutil.copytree(generated, output)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(seeds.subprocess, "run", export)
+    imported = store.import_seed(population, "example", "Portable founder", "Test",
+                                 SimpleNamespace(command=["seed-exporter"]))
+    return imported, population
+
+
+def test_portable_import_is_an_editable_source_root_with_hashes_and_no_evaluation(environment, imported_seed):
+    store, archive, generator, calls = environment
+    imported, population = imported_seed
+    node, = store.state()["nodes"]
+    assert node["id"] == imported["node"] and node["parent"] is None and node["physical"]
+    assert node["summary"]["operation"] == "import-portable-seed"
+    assert node["summary"]["portableSeed"]["files"] == json.loads((population / "population.json").read_text())["seeds"][0]["sha256"]
+    assert not node["summary"]["fitnessImported"]
+    origin = Archive(node["source_archive"])
+    try:
+        assert origin.db.execute("SELECT budget FROM run").fetchone()[0] == 0
+        assert origin.counts() == {} and origin.outcomes() == []
+        assert origin.db.execute("SELECT parent FROM births WHERE id=?", (node["source_birth"],)).fetchone()[0] is None
+    finally:
+        origin.db.close()
+    child = store.apply(node["id"], "a"*64, generator)["children"][0]
+    saved = next(row for row in store.state()["nodes"] if row["id"] == child)
+    assert saved["parent"] == node["id"] and saved["source_archive"] == node["source_archive"]
+    assert archive.counts() == {"complete": 1} and calls == []
+
+
+def test_repeated_portable_imports_share_one_founder_without_conflating_workspace_branches(environment, imported_seed):
+    store, _, _, _ = environment
+    original, population = imported_seed
+    repeated = store.import_seed(population, "example", "Second workspace", "Test",
+                                 SimpleNamespace(command=["seed-exporter"]))
+    nodes = {node["id"]: node for node in store.state()["nodes"]}
+    first, second = nodes[original["node"]], nodes[repeated["node"]]
+    assert first["workspace"] != second["workspace"] and first["parent"] is second["parent"] is None
+    assert (first["source_archive"], first["source_birth"]) == (second["source_archive"], second["source_birth"])
+    with store.connect() as db:
+        assert db.execute("SELECT count(*) FROM portable_seed_imports").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("environment", [True], indirect=True)
+def test_portable_source_requires_preparation_then_uses_normal_construction_and_ancestry(environment, imported_seed, tmp_path, monkeypatch):
+    from legowalkers_sim import leg_family_migration, motion_carry
+    from legowalkers_sim.proposal_forest import campaign_nodes, layout
+    from legowalkers_sim.upgrades import _origin, prepare
+
+    store, archive, generator, calls = environment
+    imported, _ = imported_seed
+    node = store.state()["nodes"][0]
+    child = store.apply(imported["node"], "a"*64, generator)["children"][0]
+    submitted = store.contribute(child, "New portable family", "Test", "", Path("."),
+                                 target_archive=archive.directory)
+    assert submitted["status"] == "queued-for-construction" and calls == []
+    check, = store.checks()
+    assert check["phase"] == "queued" and check["outcomes"][-1]["outcome"] == "not-run"
+    assert user_pool.pending_portable_founders(archive.directory) == [(node["source_archive"], node["source_birth"])]
+    with pytest.raises(AdapterError, match="Prepare runtime"):
+        user_pool.queue(archive)
+    prepared, seeds = prepare(archive.directory, target=tmp_path / "prepared")
+    target = Archive(prepared)
+    try:
+        target.initialize(native_protocol(protocol(), seeds, discover=True), 3, 42, False)
+        stage_native(target, seeds)
+        write_json(target.directory / "campaign-version.json",
+                   {"campaign": str(store.root.parent), "version": "v0002"})
+        assert user_pool.pending_portable_founders(target.directory) == []
+        origin = _origin(node["source_archive"], node["source_birth"])
+        root = user_pool.founder_origins(target)[origin]
+        task, = user_pool.queue(target)
+        assert task["parent"] == root
+        assert [item["id"] for item in task["entry"]["lineage"]] == [imported["node"], child]
+        steps = []
+        def convert(source, output, *args):
+            shutil.copytree(source, output)
+            write_json(output / "leg-family-migration.json", {"status": "unchanged"})
+            return output
+
+        monkeypatch.setattr(leg_family_migration, "convert", convert)
+
+        def rebuild(source, output, *args, **kwargs):
+            steps.append("construction")
+            output.mkdir(parents=True)
+            shutil.copytree(source, output / "candidate")
+            module.batch(output / "candidate")
+            return {"status": "generated", "batch": str(output)}
+
+        monkeypatch.setattr(motion_carry, "rebuild", rebuild)
+        # A failed exact check must not turn a queued source into an admitted candidate.
+        original_screen = screening.screen_batch
+        monkeypatch.setattr(screening, "screen_batch", lambda *args, **kwargs:
+                            {"results": [{"status": "rejected", "error": "overlap", "gates": []}]})
+        failed = user_pool.prepare_admission(task, tmp_path / "rejected-check", generator, Path("."), None, lambda *args: None)
+        assert failed["status"] == "rejected" and steps == ["construction"]
+        monkeypatch.setattr(screening, "screen_batch", original_screen)
+        outcome = user_pool.prepare_admission(task, target.directory, generator, Path("."), None, lambda *args: None)
+        assert outcome["status"] == "eligible" and len(calls) == 1
+        admitted = user_pool.finish_admission(target, task, outcome)
+        assert target.founder(admitted) == root and admitted != root
+        graph = campaign_nodes([
+            {"id": "v0001", "archive": str(archive.directory)},
+            {"id": "v0002", "archive": str(target.directory)}], "v0002")
+        portable_root = next(item for item in graph if item.key == f"bv0002:{root}")
+        assert portable_root.parents == () and portable_root.operation == "import portable seed"
+        assert portable_root.contribution_href == f"/workbench.html?node={imported['node']}"
+        layout(graph)
+        repeated, next_seeds = prepare(target.directory, target=tmp_path / "prepared-again")
+        next_archive = Archive(repeated)
+        try:
+            next_archive.initialize(native_protocol(protocol(), next_seeds, discover=True), 3, 42, False)
+            stage_native(next_archive, next_seeds)
+            graph = campaign_nodes([
+                {"id": "v0001", "archive": str(archive.directory)},
+                {"id": "v0002", "archive": str(target.directory)},
+                {"id": "v0003", "archive": str(next_archive.directory)}], "v0003")
+            next_root = user_pool.founder_origins(next_archive)[origin]
+            carried = next(item for item in graph if item.key == f"bv0003:{next_root}")
+            assert carried.operation == "carry forward" and carried.parents == (portable_root.key,)
+            layout(graph)
+        finally:
+            next_archive.db.close()
+        assert target.counts() == {} and target.outcomes() == []
+    finally:
+        target.db.close()
+
+
+@pytest.mark.parametrize("problem", ["unknown", "changed"])
+def test_portable_import_rejects_unknown_or_changed_seed_without_a_workspace(environment, tmp_path, problem):
+    from test_seeds import portable
+
+    store, _, _, _ = environment
+    (tmp_path / "portable").mkdir()
+    population = portable(tmp_path / "portable")
+    if problem == "changed":
+        (population / "example/program.json").write_text("{}")
+    with pytest.raises(AdapterError):
+        store.import_seed(population, "missing" if problem == "unknown" else "example",
+                          "New founder", "Test", SimpleNamespace(command=[]))
+    assert store.state()["nodes"] == [] and store.state()["workspaces"] == []
 
 
 def test_historical_simulator_contribution_does_not_block_admission_or_duplicate_detection(environment):

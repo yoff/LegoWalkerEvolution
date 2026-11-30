@@ -310,6 +310,29 @@ constraints and transactions enforce exclusivity. Legacy integer APIs remain
 compatibility boundaries. Filesystem moves are not transactional with SQLite;
 saved results, checksums and restart provenance remain necessary for recovery.
 
+### Portable founder imports
+
+The workbench imports catalogued portable sources through the existing
+hash-checking materializer. A zero-budget source archive owns the original root;
+workbench edits retain that source identity and their actual parent chain.
+Repeated imports of the same lowered robot reuse the existing founder identity
+while creating separate workspaces.
+An import registry distinguishes these explicit new founders from arbitrary
+external campaign forks, which still require genuine retained ancestry.
+
+Contributing an imported source records `queued-for-construction` and an explicit
+not-run independent-admission outcome, not physical acceptance or measured
+fitness. A new source family blocks Resume until explicit preparation includes
+it in the immutable native inputs. The existing population-retention rules and
+capacity checks apply. The campaign forest presents the first import as a new
+root with a link back to its workbench source, not a fictional campaign parent.
+Subsequent versions preserve real carry-forward ancestry.
+
+Only the ordinary episode constructor and independent screening can make that
+source eligible for powered evaluation. Importing, contributing and preparing
+neither reserve trials nor increase authorization. Filesystem publication and
+the workbench registry remain a recovery boundary, not a cross-store transaction.
+
 This milestone deliberately does not convert every search domain or every
 validated Python value. The remaining work is tracked by architectural boundary:
 

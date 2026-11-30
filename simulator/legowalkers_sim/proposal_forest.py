@@ -278,13 +278,24 @@ def campaign_nodes(versions, active):
             roots = {row["design"]: f'b{row["id"]}' for row in db.execute(
                 "SELECT id,design FROM births WHERE parent IS NULL")}
         carried = {}
+        portable = {}
         metadata = directory / "upgrade.json"
         if metadata.exists():
             provenance = json.loads(metadata.read_text())
             for parent in provenance["parents"]:
                 source = Path(parent.get("sourceArchive", provenance["sourceArchive"])).resolve()
                 if source not in registered:
-                    raise AdapterError(f"Forest carry-forward source is not registered: {source}.")
+                    seed = parent.get("portableSeed")
+                    if (not isinstance(seed, dict) or not isinstance(seed.get("id"), str)
+                            or not isinstance(seed.get("label"), str)
+                            or not isinstance(seed.get("node"), str)
+                            or not re.fullmatch("[a-f0-9]{32}", seed["node"])):
+                        raise AdapterError(f"Forest carry-forward source is not registered: {source}.")
+                    design = parent.get("targetDesign", parent["sourceDesign"])
+                    if design not in roots:
+                        raise AdapterError(f"Forest portable founder has no root in {identifier}.")
+                    portable[roots[design]] = seed
+                    continue
                 design = parent.get("targetDesign", parent["sourceDesign"])
                 if design not in roots:
                     raise AdapterError(f"Forest carry-forward design has no root in {identifier}.")
@@ -293,6 +304,13 @@ def campaign_nodes(versions, active):
         for node in items:
             parents = tuple(_version_key(identifier, parent) for parent in node.parents)
             operation, detail = node.operation, f"{identifier}: {node.detail}"
+            if node.key in portable:
+                seed = portable[node.key]
+                operation = "import portable seed"
+                detail += (f" New founder: {seed['label']} ({seed['id']}). "
+                           "Imported motion/control source; no ancestry or fitness inherited.")
+                node = replace(node, contribution=True, contribution_name=seed["label"],
+                               contribution_href=f"/workbench.html?node={seed['node']}")
             if node.key in carried:
                 source_version, source_birth = carried[node.key]
                 parents = (_version_key(source_version, source_birth),)

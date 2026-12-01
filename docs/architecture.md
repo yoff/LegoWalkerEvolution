@@ -30,6 +30,29 @@ fabrication from equations alone. It reconstructs transmission, payload mounting
 and support obligations using bounded catalog-based alternatives. Ground and
 motion-space reservations filter routes before exact admission.
 
+Scaffold relocation discovers every independent retained grounded pivot component,
+including interfaces without an inherited backbone mount. Each component needs
+a free round socket and a checked stock connection to the relocated backbone;
+failure to route one component rejects that alternative. Exact pivot placements
+and the inherited scaffold alternative are preserved. In addition to the local
+offsets, a bounded upward relocation is derived from the complete swept envelope,
+with clearance rounded outward onto the Technic grid.
+
+The builder also enumerates axial collar seats at actual coaxial frame socket
+walls, retaining the original stack and staying on the original side of each
+gear. These are construction alternatives, not engagement certificates: stock
+axles must still cover every retained load and bearing wall, and all later
+connectivity and admission gates remain mandatory. Collar reservation envelopes
+bound the circular rim independently of shaft phase; they do not rotate an
+imaginary square with the shaft.
+
+Retained frame/walking interfaces are checked before enumerating payload targets,
+drive stock or support routes. A checked sampled stock-envelope overlap learns a
+local predicate scoped to the selected motor-layout, frame and walking producers.
+The diagnostic retains structured part/obstacle/phase witnesses and the reservation
+version. It is not a mesh collision proof, a continuous-motion proof, or a claim
+that a finite routing domain is globally impossible.
+
 Paired brick soles and one/two layers of lower plates are prepared for supported
 ankles. Non-brick foot forms are retained with explicit warnings. The ground
 contract samples actual sole corners over the prescribed gait, treats only
@@ -41,6 +64,15 @@ Placement search filters scaffold and pairwise target conflicts before truncatin
 the candidate set. First-order CoM centering uses estimated component masses and
 fixed leg mounts; it does not guarantee an exact final CoM, lower CoM or an optimal
 moment of inertia. Explicit layout mutations and repair preferences are preserved.
+Measured collar masses participate in source-relocation CoM corrections as well
+as grounded scaffold masses.
+
+Constructor reports retain the exact `requestId` and add a theory-scoped
+`effectiveRequestId` that ignores only display text in foot-gate diagnostics.
+Gate identities/outcomes, physical stock, targets, ground requirements and oracle
+scope remain significant. Carry-forward deduplicates effective identities while
+retaining exact identities and warnings as provenance; legacy exact-ID reports
+remain supported.
 
 A failed or timed-out construction never licenses simulation of the old assembly.
 Failures and partial output remain visible. Exact-screening repair limits continue

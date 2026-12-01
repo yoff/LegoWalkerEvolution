@@ -26,7 +26,7 @@ type WalkerGroundPlan = {
 }
 
 module WalkerMotionSpace =
-    let version = "sampled-motion-ground-reservation-v3"
+    let version = "sampled-motion-ground-reservation-v4"
     let toleranceLdu = 0.25
     let defaultGroundClearance = {
         MinimumNonFootClearanceLdu=8.0;MaximumRollRadians=0.0;MaximumPitchRadians=0.0;StanceToleranceLdu=1.0
@@ -100,11 +100,19 @@ module WalkerMotionSpace =
                     [box (at (Point3.create ((low+high)/2.0) 0.0<ldu> 0.0<ldu>))
                          [worldAxes[2];worldAxes[0];worldAxes[1]] [(high-low)/2.0;radius;radius]]
                 else bounds (Point3.create low -radius -radius) (Point3.create high radius radius)
+            | _ when List.contains part.Part ["3713.dat";"4265c.dat"] ->
+                // A collar's circular rim does not acquire rotating square corners.
+                let axis = part.Rotation.Z
+                let reference = if abs axis.Y<0.9 then Vec3.create 0 1 0 else Vec3.create 1 0 0
+                let across = Vec3.cross reference axis |> Vec3.normalize
+                let radial = Vec3.cross axis across
+                let half = if part.Part="3713.dat" then 10.0<ldu> else 5.0<ldu>
+                [box (LDrawGeometry.point part.Position)
+                     ([across;radial;axis] |> List.map LDrawGeometry.direction)
+                     [9.001<ldu>;9.001<ldu>;half]]
             | _ ->
                 let local =
                     if part.Part="3460.dat" then Some(Vec3.create -80 -4 -10,Vec3.create 80 8 10)
-                    elif part.Part="3713.dat" then Some(Vec3.create -9 -9 -10,Vec3.create 9 9 10)
-                    elif part.Part="4265c.dat" then Some(Vec3.create -9 -9 -5,Vec3.create 9 9 5)
                     else WalkerClearance.bounds part.Part
                 match local with
                 | Some(low,high) -> bounds (LDrawGeometry.point low) (LDrawGeometry.point high)

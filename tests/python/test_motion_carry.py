@@ -138,6 +138,22 @@ def test_balance_model_uses_whole_robot_mass_and_support_bounds():
         {**c, "partInstance": "input-motor"} if c["partInstance"] == "motor" else c
         for c in layout["components"]]}
     assert motion_carry._balance_model(renamed, "input-motor")["components"][0]["part"] == "input-motor"
+    source = {"bodies": [
+        {"body": "chassis", "parts": [{"id": "ground-collar", "part": "3713.dat"}]},
+        {"body": "shaft", "parts": [{"id": "rotating-collar", "part": "4265c.dat"},
+                                   {"id": "rotating-beam", "part": "32523.dat"}]}],
+        "mounts": [{"id": "mount-collar", "part": "3713.dat"}]}
+    collar_layout = {**layout, "partMasses": layout["components"] + [
+        {"partInstance": part, "massKg": .001, "centerLdu": [20, 40, 60]}
+        for part in ("ground-collar", "rotating-collar", "mount-collar", "rotating-beam")]}
+    with_collars = motion_carry._balance_model(
+        collar_layout, scaffold_parts=["ground-collar", "mount-collar", "ground-collar", "motor"], source=source)
+    assert {part["part"] for part in with_collars["scaffoldComponents"]} == {
+        "ground-collar", "rotating-collar", "mount-collar"}
+    assert len(with_collars["scaffoldComponents"]) == 3
+    rotating, = [part for part in with_collars["scaffoldComponents"] if part["part"] == "rotating-collar"]
+    assert rotating["massKg"] == .001 and rotating["centerLdu"] == {"x": 20, "y": 40, "z": 60}
+    assert with_collars["components"] == model["components"] and with_collars["totalMassKg"] == model["totalMassKg"]
     with pytest.raises(AdapterError, match="Invalid source balance estimate"):
         motion_carry._balance_model({**layout, "totalMassKg": .1})
     with pytest.raises(AdapterError, match="degenerate"):
@@ -528,7 +544,8 @@ def test_construction_rejection_keeps_motion_source_without_spending_budget(tmp_
         archive.db.close()
 
 
-def test_effective_duplicate_requests_are_carried_between_alternatives(tmp_path, monkeypatch):
+@pytest.mark.parametrize("effective,same_physical", [(False, False), (True, False), (True, True)])
+def test_effective_duplicate_requests_are_carried_between_alternatives(tmp_path, monkeypatch, effective, same_physical):
     source, _, archive, _ = setup_discovery(tmp_path, monkeypatch)
     searched, seen = [], []
     monkeypatch.setattr(motion_carry, "_centering", lambda *args: (
@@ -536,13 +553,15 @@ def test_effective_duplicate_requests_are_carried_between_alternatives(tmp_path,
 
     def build(generator, parent, output, *, layers, placements, seen_requests, balance_model):
         output.mkdir()
-        request_id = str(layers) * 64
-        duplicate = request_id in seen_requests
+        physical_id = str(1 if same_physical else layers) * 64
+        request_id = f"{layers}-{placements is not None}" if effective else physical_id
+        duplicate = physical_id in seen_requests
         seen.append(list(seen_requests))
         if not duplicate:
-            searched.append(request_id)
-        return {"generated": [], "rejected": [], "gates": [],
+            searched.append(physical_id)
+        return {"generated": [], "rejected": [], "gates": [{"diagnostics": [f"{layers} plate layers"]}],
                 "motionFirst": {"requestId": request_id,
+                                **({"effectiveRequestId": physical_id} if effective else {}),
                                 "status": "duplicate-request" if duplicate else "productions-exhausted"}}
 
     monkeypatch.setattr(Proposals, "build_native", build)
@@ -550,13 +569,117 @@ def test_effective_duplicate_requests_are_carried_between_alternatives(tmp_path,
         native_episode.stage_native(archive, source)
         assert motion_carry.ensure_pending(archive, pending(archive), Proposals(), tmp_path) is None
         outcome = json.loads((archive.directory / "motion-builds/000001/result.json").read_text())
-        assert len(searched) == 2 and len(outcome["attempts"]) == 4
+        assert len(searched) == (1 if same_physical else 2) and len(outcome["attempts"]) == 4
         assert [entry["status"] for entry in outcome["attempts"]] == [
-            "construction-rejected", "construction-rejected", "duplicate-request", "duplicate-request"]
-        assert seen == [[], ["1"*64], ["1"*64, "2"*64], ["1"*64, "2"*64]]
+            "construction-rejected", "duplicate-request" if same_physical else "construction-rejected",
+            "duplicate-request", "duplicate-request"]
+        expected_ids = ["1"*64] if same_physical else ["1"*64, "2"*64]
+        assert seen == [[], ["1"*64], expected_ids, expected_ids]
+        if effective:
+            assert [entry["requestId"] for entry in outcome["attempts"]] == [
+                "1-True", "2-True", "1-False", "2-False"]
+            assert [entry["effectiveRequestId"] for entry in outcome["attempts"]] == [
+                str(1 if same_physical else layers) * 64 for layers in (1, 2, 1, 2)]
+        assert [entry["gates"][0]["diagnostics"] for entry in outcome["attempts"]] == [
+            [f"{layers} plate layers"] for layers in (1, 2, 1, 2)]
         assert archive.counts() == {}
     finally:
         archive.db.close()
+
+
+def test_cli_effective_request_identity_preserves_physics_and_exact_provenance(tmp_path):
+    dotnet = ROOT / ".tools/dotnet/dotnet"
+    core = ROOT / "src/LegoWalkers.Core/bin/Debug/net10.0/LegoWalkers.Core.dll"
+    if not dotnet.is_file() or not core.is_file():
+        pytest.skip("Build the F# core to exercise CLI request identities.")
+    cli_source = tmp_path / "Program.fsx"
+    cli_source.write_text((ROOT / "src/LegoWalkers.Cli/Program.fs").read_text())
+    script = tmp_path / "request-identities.fsx"
+    script.write_text(
+        f'#load {json.dumps(str(cli_source))}\n'
+        f'let work = {json.dumps(str(tmp_path))}\n' + """
+open System
+open System.IO
+open LegoWalkers
+let unwrap value = value |> Result.defaultWith (Realization.json >> failwith)
+let require value message = if not value then failwith message
+let program,genome = JansenSeeds.walker 4
+let screened = Realization.screen program 72 |> unwrap
+let baseline = WalkerRealization.compile screened genome |> unwrap
+let request layers =
+    let source,gates = WalkerFootPlates.prepareWithLayers layers screened baseline.Genome |> unwrap
+    {WalkerPackaging.rebuildRequestWithFeet true screened source with
+        FootConstructionGates=gates;GroundClearance=Some WalkerMotionSpace.defaultGroundClearance}
+let one,two = request 1,request 2
+let oracle = "motion-first-build-awaiting-exact-admission-v1"
+let effective request = Program.effectiveConstructionRequestId request oracle
+let exact request = WalkerConstructionTheory.scope request oracle
+let original = Realization.json two
+require (one.Source=two.Source && one.FootConstructionGates<>two.FootConstructionGates) "Expected retained Jansen feet."
+require (exact one<>exact two && effective one=effective two) "Display diagnostics changed search identity."
+require (original=Realization.json two) "Identity normalization mutated provenance."
+let normalized = {two with FootConstructionGates=two.FootConstructionGates |> List.map (fun gate -> {gate with Diagnostics=[]})}
+require (effective two=exact normalized) "Effective identity escaped the current theory scope."
+let changedGate change = {two with FootConstructionGates=two.FootConstructionGates |> List.map change}
+let ground = two.GroundClearance.Value
+let target = two.Targets.Head
+let moved = {target with Placement={target.Placement with Position=Vec3.add target.Placement.Position (Vec3.create 20 0 0)}}
+let changes = [
+    {two with Source={two.Source with Speed=two.Source.Speed+1.0}}
+    {two with Targets=moved::two.Targets.Tail}
+    {two with GroundClearance=Some {ground with MinimumNonFootClearanceLdu=ground.MinimumNonFootClearanceLdu+1.0}}
+    {two with GroundClearance=Some {ground with MaximumRollRadians=0.1}}
+    {two with Drive={two.Drive with MotorClockScale=0.5}}
+    changedGate (fun gate -> {gate with Gate="different-gate"})
+    changedGate (fun gate -> {gate with Outcome="reject"})
+    changedGate (fun gate -> {gate with Code="different-code"})]
+require (changes |> List.forall (fun changed -> effective changed<>effective two)) "Physical or gate inputs collapsed."
+require (Program.effectiveConstructionRequestId two (oracle+"/different-oracle")<>effective two) "Oracle scope collapsed."
+let supportedProgram,supportedGenome = Walker1Seeds.walker 2
+let supportedScreened = Realization.screen supportedProgram 72 |> unwrap
+let supported layers =
+    let source,gates = WalkerFootPlates.prepareWithLayers layers supportedScreened supportedGenome |> unwrap
+    {WalkerPackaging.rebuildRequestWithFeet true supportedScreened source with FootConstructionGates=gates}
+let supportedOne,supportedTwo = supported 1,supported 2
+require (supportedOne.Source<>supportedTwo.Source && effective supportedOne<>effective supportedTwo)
+    "Physically different sole stacks collapsed."
+let parent = WalkerRealization.write (Path.Combine(work,"parent")) screened baseline
+let run folder layers identity =
+    let options = Map.ofList [
+        "--parent",parent;"--output",Path.Combine(work,folder);"--foot-layers",string layers
+        "--seen-requests",Realization.json [identity]]
+    require (Program.buildWalker options=1) "Duplicate request unexpectedly exported a construction."
+let stdout = Console.Out
+try
+    Console.SetOut TextWriter.Null
+    run "effective" 2 (effective one)
+    run "legacy" 1 (exact one)
+finally Console.SetOut stdout
+printfn "%s" (Realization.json {|exactOne=exact one;exactTwo=exact two;effective=effective one|})
+""")
+    result = subprocess.run(
+        [str(dotnet), "fsi", "--exec", f"--reference:{core}", str(script)],
+        cwd=ROOT, text=True, capture_output=True, timeout=60, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    identities = json.loads(result.stdout)
+    for folder, exact in (("effective", identities["exactTwo"]), ("legacy", identities["exactOne"])):
+        output = tmp_path / folder
+        summary = json.loads((output / "candidates.json").read_text())
+        request = json.loads((output / "request.json").read_text())
+        state = json.loads((output / "construction-search.json").read_text())
+        live = json.loads((output / "construction-live.json").read_text())
+        assert summary["motionFirst"]["requestId"] == state["scope"] == exact
+        assert summary["motionFirst"]["effectiveRequestId"] == live["effectiveRequestId"] == identities["effective"]
+        assert live["status"] == "duplicate-request" and live["activity"]["phase"] == "stopped"
+        assert summary["counts"]["realizationAttempts"] == summary["counts"]["rejected"] == state["visited"] == 0
+        assert summary["counts"]["duplicates"] == 1 and not summary["generated"]
+        assert request["footConstructionGates"][0] in summary["gates"]
+        assert f"{2 if folder == 'effective' else 1} plate layer(s)" in request["footConstructionGates"][0]["diagnostics"][0]
+        assert summary["rejected"][0]["code"] == "duplicate-effective-request"
+        assert all(gate["code"] != "no-bounded-motion-first-construction" for gate in summary["gates"])
+        events = json.loads((output / "construction-progress.json").read_text())["events"]
+        assert events[-1]["status"] == "duplicate-request"
 
 
 def test_historical_motion_is_queued_unchanged_then_imported_and_built_with_live_progress(tmp_path, monkeypatch):

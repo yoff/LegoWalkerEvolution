@@ -12,10 +12,10 @@ from .mass_layout import mass_layout_gate
 from .payload import load_profile
 
 POLICY = {
-    "version": "motion-first-carry-forward-v8",
+    "version": "motion-first-carry-forward-v9",
     "samples": 96, "groundClearanceLdu": 8,
-    "packagingVersion": "packaging-realization-v29",
-    "theoryVersion": "walker-construction-theory-v38",
+    "packagingVersion": "packaging-realization-v30",
+    "theoryVersion": "walker-construction-theory-v39",
     "constraintSolver": "z3-finite-construction-v2; required and frozen with the campaign compiler",
     "footClearance": "Validated one/two-plate stacks on aligned 3701 ankle bricks use nonpenetration checks; all other non-contact parts retain the requested margin.",
     "scaffold": "Bounded backbone relocations with stock routes to retained walking interfaces; original frame remains an alternative. Exact whole-chassis connectivity remains mandatory.",
@@ -26,7 +26,7 @@ POLICY = {
     "motorPlacement": "Rank inherited and same signed-rate shaft/facing layouts together before scaffold search, using their best bounded axial placement with a compatible drive. Full gait clearance and support gates remain mandatory; fixed zero-tolerance layouts do not reroot.",
     "motorSupportAdvice": "Blocked motor-only joint pools yield to other layouts; retain deferred routes because an initial bounded pool is not a proof of physical impossibility.",
     "balance": "Rank motor roots/facings and joint hardware layouts by normalized squared horizontal COM offset plus hardware point-mass inertia about that COM. Use mass fractions and swept-foot half-spans; not a complete inertia tensor or qualification.",
-    "deduplication": "Effective request identities include the full request and frozen theory/oracle scope; an identical request is never searched twice within an obligation.",
+    "deduplication": "Effective request identities normalize only display-only foot diagnostics within the current theory/oracle scope, retaining gate/outcome/code and all physical inputs. Exact request/proof identities and original diagnostics remain provenance; legacy exact identities are accepted.",
     "inertia": "Estimated diagnostics, not a universal smaller/larger reward.",
     "repairs": "Existing exact-screening feedback, repair depth and proposal/reconstruction limits remain in force.",
     "failure": "Explicit construction rejection; no fallback to simulating the inherited assembly.",
@@ -81,7 +81,7 @@ def _centering(parent, library, profile):
     return {"payload-battery": position}, layout
 
 
-def _balance_model(layout, motor_part="motor", scaffold_parts=()):
+def _balance_model(layout, motor_part="motor", scaffold_parts=(), *, source=None):
     try:
         total = layout["totalMassKg"]
         center = np.asarray(layout["centerOfMassLdu"], dtype=float)
@@ -96,6 +96,11 @@ def _balance_model(layout, motor_part="motor", scaffold_parts=()):
         if (span <= 0).any():
             raise ValueError("degenerate horizontal support bounds")
         required = {motor_part, "payload-battery", "payload-receiver"}
+        scaffold_parts = set(scaffold_parts)
+        if source is not None:
+            parts = [part for body in source["bodies"] for part in body["parts"]] + source["mounts"]
+            scaffold_parts.update(part["id"] for part in parts if part["part"] in {"3713.dat", "4265c.dat"})
+        scaffold_parts -= required
         selected = [component for component in components if component["partInstance"] in required]
         if len(selected) != 3 or {c["partInstance"] for c in selected} != required:
             raise ValueError("missing or duplicate hardware masses")
@@ -167,7 +172,7 @@ def rebuild(parent, output, generator, library, payload_profile=None, *, preserv
         scaffold_parts = [p["id"] for b in genome["bodies"] if b["body"] == ground
                           for p in b["parts"] if p["id"] not in hardware]
         scaffold_parts += [p["id"] for p in genome["mounts"]]
-        write_json(balance_file, _balance_model(layout, genome["motorPart"], scaffold_parts))
+        write_json(balance_file, _balance_model(layout, genome["motorPart"], scaffold_parts, source=genome))
     hint_file = output / "target-placements.json"
     if hints is not None:
         write_json(hint_file, hints)
@@ -198,12 +203,15 @@ def rebuild(parent, output, generator, library, payload_profile=None, *, preserv
                                  "error": str(error)})
                 continue
             request_id = summary.get("motionFirst", {}).get("requestId")
+            effective_request_id = summary.get("motionFirst", {}).get("effectiveRequestId")
+            dedup_id = effective_request_id if effective_request_id is not None else request_id
             duplicate = summary.get("motionFirst", {}).get("status") == "duplicate-request"
-            if request_id is not None and not duplicate:
-                seen_requests.append(request_id)
+            if dedup_id is not None and not duplicate:
+                seen_requests.append(dedup_id)
             attempts.append({"directory": folder.name, "layers": layers,
                              "placement": "estimated-CoM" if placements else "inherited",
                              "requestId": request_id,
+                             "effectiveRequestId": effective_request_id,
                              "status": "duplicate-request" if duplicate else "generated" if summary["generated"] else "construction-rejected",
                              "rejected": summary.get("rejected", []), "gates": summary["gates"]})
             if not summary["generated"]:

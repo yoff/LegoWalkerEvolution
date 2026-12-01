@@ -31,7 +31,7 @@ let usage = """LegoWalkers: constrained Technic mechanism compiler
                [--foot-policy paired-plates|retain] [--foot-layers 1|2]
                [--target-placements JSON] [--ground-clearance-ldu NUMBER]
                [--max-roll-degrees NUMBER] [--max-pitch-degrees NUMBER]
-               [--seen-requests JSON-ARRAY-OF-SCOPED-REQUEST-IDS]
+               [--seen-requests JSON-ARRAY-OF-EFFECTIVE-OR-EXACT-REQUEST-IDS]
                [--balance-model JSON-FILE]
                [--constraint-solver Z3-EXECUTABLE]
     Ground options also apply to construct-walker without --feedback.
@@ -91,6 +91,12 @@ let constructionTrace options =
         let path = Path.Combine(directory, "construction-progress.json")
         File.WriteAllText(path+".tmp", Realization.json {| schemaVersion = 1; events = events.ToArray() |}+"\n")
         File.Move(path+".tmp", path, true)
+
+let effectiveConstructionRequestId (request: WalkerPackagingRequest) oracleScope =
+    // Foot diagnostics are display-only; retain every gate classification and physical/theory input.
+    let effective = {request with FootConstructionGates=request.FootConstructionGates |> List.map (fun gate ->
+                                     {gate with Diagnostics=[]})}
+    WalkerConstructionTheory.scope effective oracleScope
 
 let buildWalker options =
     let trace = constructionTrace options
@@ -177,13 +183,14 @@ let buildWalker options =
     solver |> Option.iter (fun solver ->
         File.WriteAllText(Path.Combine(directory,"constraint-solver.json"),Realization.json solver.Description+"\n"))
     let requestId = initial.Scope
+    let effectiveRequestId = effectiveConstructionRequestId request oracleScope
     let seenRequests =
         match Map.tryFind "--seen-requests" options with
         | None -> []
         | Some value ->
             match JsonNode.Parse value with
             | :? JsonArray as values -> values |> Seq.map (fun v -> v.GetValue<string>()) |> Seq.toList
-            | _ -> invalidArg "--seen-requests" "Expected an array of effective construction request identities."
+            | _ -> invalidArg "--seen-requests" "Expected an array of effective or legacy exact construction request identities."
     let timer = Diagnostics.Stopwatch.StartNew()
     let snapshotLock = obj ()
     let mutable lastSnapshot = -1.0
@@ -207,7 +214,8 @@ let buildWalker options =
         if force || timer.Elapsed.TotalSeconds-lastSnapshot>=0.5 then
             let stamp = DateTimeOffset.UtcNow.ToString("O")
             let document = {|
-                schemaVersion=1;requestId=requestId;updated=stamp;elapsedSeconds=timer.Elapsed.TotalSeconds
+                schemaVersion=1;requestId=requestId;effectiveRequestId=effectiveRequestId
+                updated=stamp;elapsedSeconds=timer.Elapsed.TotalSeconds
                 status=observedState.Status;detail=detail;proof=observedProof
                 node=ConstructionSearch.nodeId observedProof
                 openGoals=ConstructionSearch.openGoals observedProof;inspection=inspection
@@ -325,8 +333,10 @@ let buildWalker options =
     writeSnapshot true
     use heartbeat = new System.Threading.Timer(
         (fun _ -> lock snapshotLock (fun () -> if not searchFinished then writeSnapshot false)),null,500,500)
-    trace "planning" "running" 0 "Reserving the complete geared gait before choosing hardware, stock axles and support routes."
-    let duplicate = List.contains requestId seenRequests
+    let duplicate = List.contains effectiveRequestId seenRequests || List.contains requestId seenRequests
+    trace "planning" (if duplicate then "skipped" else "running") 0
+        (if duplicate then "Duplicate effective or exact request; no repeated search."
+         else "Reserving the complete geared gait before choosing hardware, stock axles and support routes.")
     let state,construction =
         if duplicate then
             let gate =
@@ -387,7 +397,8 @@ let buildWalker options =
             WalkerConstruction.writeWithPolicy policy destination choice
             {|directory="candidate-001";assemblyId=built.Realized.AssemblyId;genotypeId=built.Realized.GenotypeId|})
     let gates =
-        if generated.IsEmpty then
+        if duplicate then state.Rejections
+        elif generated.IsEmpty then
             state.Rejections @ [{Gate="motion-space";Outcome="reject";Code="no-bounded-motion-first-construction";
                                  Diagnostics=[$"Search stopped as {state.Status} after {state.Visited}/512 states; no assembly exported."]}]
         else [{Gate="motion-space";Outcome="pass";Code="stock-envelope-placement-constraints";
@@ -410,10 +421,13 @@ let buildWalker options =
                       jointSupportPlanning={|calls=jointCalls;models=jointModels;blocked=jointBlocked
                                              inconclusive=jointInconclusive;lastRejectedRoutes=jointRejectedRoutes|}
                       maximumTargetAssignments=32;visitedStates=state.Visited;status=state.Status;requestId=requestId
+                      effectiveRequestId=effectiveRequestId
                       qualification="Pending exact reconstruction, complete-assembly phase clearance and separately authorized dynamics."|}
     |}
     File.WriteAllText(Path.Combine(directory,"candidates.json"),Realization.json summary+"\n")
-    trace "building" (if generated.IsEmpty then "rejected" else "complete") 0 $"Exported {generated.Length} motion-first construction witnesses; no dynamics."
+    trace "building" (if duplicate then "duplicate-request" elif generated.IsEmpty then "rejected" else "complete") 0
+        (if duplicate then "Duplicate effective request skipped; no search, export or dynamics."
+         else $"Exported {generated.Length} motion-first construction witnesses; no dynamics.")
     printfn "%s" (Realization.json summary)
     if generated.IsEmpty then 1 else 0
 

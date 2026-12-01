@@ -6,13 +6,13 @@ seed passes. No powered trials were authorized for repository preparation.
 ## Verified
 
 - The F# CLI builds without warnings or errors.
-- The current Python non-integration covering run passes **1,342 tests**, with
+- The architecture-era Python non-integration covering run passed **1,342 tests**, with
   one optional-library skip and 35 deselections: 31 integration cases and the
   four named baseline failures below.
 - The offline proof adapter compiles against the current types, and the symbolic
   Trudge construction example passes without running a dynamic trial.
-- An earlier complete F# run passed **231 tests**. Current typing validation
-  covers **271 passing tests outside `WalkerEvolutionTests`**; the three
+- An earlier complete F# run passed **231 tests**. Current construction validation
+  covers **279 passing tests outside `WalkerEvolutionTests`**; the three
   reproduced baseline SVG failures and unverified remainder are detailed below.
 - The earlier focused Python seed, carry-forward, repair, native discovery, screening,
   parallel accounting, upgrade and Workbench suite passes:
@@ -22,6 +22,46 @@ seed passes. No powered trials were authorized for repository preparation.
 - All **eight portable sources** export with the current compiler and satisfy
   the existing multi-batch native seed-pool contract.
 - Project-generated models and seeds contain no bundled LDraw part meshes.
+
+### Current-builder construction lessons
+
+The covering F# run includes collar seating on real coaxial frame walls, unchanged
+shaft-phase clearance without hiding actual penetration, rejection beyond catalog
+axle reach, independent unmounted pivot reconnection, rejection when either pivot
+component has no available socket, and producer-scoped conflict learning before
+target/drive enumeration. A larger-gait regression verifies that a relocation
+beyond the old local offsets is checked above the complete swept envelope.
+
+The targeted Python carry-forward, construction, discovery and builder-guide
+consumer runs pass **160 tests**, with one optional-library skip and three
+deselections (two integration cases and the known guide-publication baseline).
+They cover effective-request deduplication, exact-ID/provenance compatibility and
+measured rotating-collar masses in source-relocation CoM corrections.
+
+Local LDraw parsing independently measured both collar rims at at most
+9.000228 LDU radius; their axial bounds are +/-10 LDU for `3713.dat` and +/-5 LDU
+for `4265c.dat`. The phase-independent reservation uses a conservative 9.001 LDU
+radial bound. This remains a stock-envelope model, not exact mesh admission.
+
+An isolated replay of archived Jansen Birth 3 used the same 512-state budget,
+96-step input screening, paired-plate policy and 8-LDU ground requirement:
+
+- Current-builder baseline v38: 512 visited states, 469 repeated hardware-space
+  rejections, no learned clauses and no exported assembly.
+- Final v39: the available bounded productions exhaust after 61 states, with
+  30 checked producer-scoped stock-envelope rejections and 30 local clauses.
+  Twenty-five alternatives eliminate the collar overlaps; remaining rails still
+  intersect the moving triangles/pivots. No assembly is exported. Zero states
+  were counted as clause-pruned; the saving comes from earlier checks.
+- Measured construction time increased from about 184 to 374 seconds while
+  exploring the broader geometric alternatives. Fewer proof states are not a
+  claim of lower wall-clock cost.
+- The actual second-layer request differs only in foot diagnostic text and is
+  recognized as a duplicate: zero visited states, zero realization attempts,
+  unchanged effective identity and retained distinct exact request identity.
+
+These are offline construction results, not proof that Jansen is unbuildable.
+No live campaign was prepared/restarted and no dynamic trials were run.
 
 ### Archive ownership and filesystem recovery
 

@@ -4,7 +4,7 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v38"
+    let version = "walker-construction-theory-v39"
     let familyStatesPerSlice = 16
     let familyKinds =
         ["motor-shaft-and-facing";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"
@@ -623,6 +623,7 @@ module WalkerConstructionTheory =
                 {Key=identity source;Parts=parts;Bodies=[ground];Cost=float index;Value=source;Introduces=[];Bonds=[]})))
         let memo = Dictionary<string,ConstructionExpansion<WalkerPackagingConstruction>>()
         let repairsMemo = Dictionary<string,WalkerGenome list>()
+        let walkingChecks = Dictionary<string,Result<WalkerMotionSpace.Conflict list,GateDecision>>()
         let axleDomains = Dictionary<string * string,ConstructionChoice list>()
         let minimizedFamilies = HashSet<string>()
         let familyKey (proof: ConstructionProof) =
@@ -665,10 +666,33 @@ module WalkerConstructionTheory =
                                     repairsMemo.Add(key,choices)
                                     choices)
                         let options =
-                            frameSource::repaired |> List.distinctBy identity |> List.map (fun source ->
+                            frameSource::repaired
+                            |> List.collect (fun source -> WalkerPackaging.bearingStackOptions {request with Source=source})
+                            |> List.distinctBy identity |> List.map (fun source ->
                                 {Key=identity source;Parts=inherited source;Bodies=source.Bodies |> List.filter (fun b -> b.Body<>ground) |> List.map _.Body
                                  Cost=(if source=frameSource then 0.0 else 5.0);Value=source;Introduces=[];Bonds=[]})
                         resolve proof byGoal[GoalId.ofString "walking"] "import-or-feedback-link-and-pin-production" options)
+                    |> Result.bind (fun source ->
+                        let key = identity source
+                        let overlapCheck =
+                            match walkingChecks.TryGetValue key with
+                            | true,result -> result
+                            | _ ->
+                                let result = WalkerPackaging.walkingInterfaceConflicts {request with Source=source} screened
+                                walkingChecks.Add(key,result)
+                                result
+                        match overlapCheck with
+                        | Error gate -> Error(Blocked gate)
+                        | Ok [] -> Ok source
+                        | Ok hits ->
+                            let gate =
+                                {Gate="motion-space";Outcome="reject";Code="retained-interface-stock-overlap"
+                                 Diagnostics=["Checked conservative sampled stock envelopes, not a mesh collision proof."
+                                              Realization.json (WalkerMotionSpace.version,hits)]}
+                            let bindings = proof.Steps |> List.filter (fun step ->
+                                List.contains step.Goal ["motor-layout";"frame";"walking"])
+                                           |> List.map (fun step -> step.Goal,step.Choice)
+                            Error(BlockedBy(gate,bindings)))
                     |> Result.bind (fun source ->
                         let targetKey = identity source
                         let options =
@@ -959,9 +983,14 @@ module WalkerConstructionTheory =
         let expectedScope = scope request oracleScope
         let rootGoals = goals request
         let layoutGoal = rootGoals |> List.find (fun goal -> goal.Id="motor-layout")
-        let alternatives = lazy (motorLayoutOptionsProgressObserved progress request |> RankedCandidates.mapi (fun index layout ->
-            {Key=identity layout;Parts=[];Bodies=[];Cost=float index
-             Value=layout;Introduces=[];Bonds=[]}))
+        let alternatives =
+            lazy (motorLayoutOptionsProgressObserved progress request
+                  |> RankedCandidates.collect (fun _ -> ()) (fun layout ->
+                      WalkerPackaging.bearingStackOptions layout |> List.map (fun source ->
+                          {layout with Source=source;Balance=WalkerScaffold.balanceForSource layout source}))
+                  |> RankedCandidates.mapi (fun index layout ->
+                      {Key=identity layout;Parts=[];Bodies=[];Cost=float index
+                       Value=layout;Introduces=[];Bonds=[]}))
         let expansions = Dictionary<string,ConstructionProof -> ConstructionKnowledge -> ConstructionExpansion<WalkerPackagingConstruction>>()
         fun (proof: ConstructionProof) (knowledge: ConstructionKnowledge) ->
             if proof.Scope<>expectedScope then invalidArg "checkpoint" "Construction request/oracle scope changed."

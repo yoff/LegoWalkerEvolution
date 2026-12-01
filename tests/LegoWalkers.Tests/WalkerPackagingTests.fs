@@ -42,6 +42,105 @@ module WalkerPackagingTests =
          ObsoletePartIds=removed;GroundClearance=None;FootConstructionGates=[];Balance=None}
 
     [<Fact>]
+    let ``collar rims keep phase independent conservative clearance without hiding penetration`` () =
+        let collar = {Id="collar";Part="3713.dat";Color=8;Position=Vec3.zero;Rotation=Rotation.identity}
+        let beam x = {Id="bearing";Part="32523.dat";Color=7;Position=Vec3.create x 0 0
+                      Rotation=Rotation.beam (Vec3.create 0 1 0)}
+        for angle in [0.0;System.Math.PI/4.0;System.Math.PI/2.0;1.7] do
+            let rotated = {collar with Rotation=Rotation.aroundZ angle}
+            Assert.True(WalkerMotionSpace.fitsFixed [rotated] [beam 20.0])
+            Assert.False(WalkerMotionSpace.fitsFixed [rotated] [beam 17.0])
+            let envelope = WalkerMotionSpace.partEnvelope rotated
+            Assert.InRange(envelope.High.X,9.0009,9.0011)
+
+    [<Fact>]
+    let ``bearing stack choices seat retained collars on actual coaxial frame walls`` () =
+        let request = fixture ()
+        let body,gear = request.Drive.Gears |> List.find (fun (body,_) -> body<>request.Drive.Root)
+        let collar = request.Source.Bodies |> List.find (fun choice -> choice.Body=body) |> _.Parts
+                     |> List.find (fun part -> part.Part="3713.dat" && part.Position.Z<gear.Position.Z)
+        let wall = {Id="stack-bearing";Part="32523.dat";Color=7;Position={gear.Position with Z=5.0}
+                    Rotation=Rotation.beam (Vec3.create 1 0 0)}
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        let bodies = request.Source.Bodies |> List.map (fun choice ->
+            if choice.Body=ground then {choice with Parts=[wall]}
+            elif choice.Body=body then {choice with Parts=[collar]} else choice)
+        let request =
+            {request with
+                Source={request.Source with Bodies=bodies}
+                ObsoletePartIds=request.ObsoletePartIds |> List.filter ((<>) collar.Id)
+                Drive={request.Drive with Gears=[body,gear]}}
+        let options = WalkerPackaging.bearingStackOptions request
+        Assert.Contains(request.Source,options)
+        let collars = options |> List.map (fun source ->
+            source.Bodies |> List.find (fun choice -> choice.Body=body) |> _.Parts |> List.find (fun part -> part.Id=collar.Id))
+        Assert.Contains(collars,fun part -> part.Position.Z=25.0)
+        Assert.Contains(collars,fun part -> part.Position.Z= -15.0)
+        for part in collars |> List.filter ((<>) collar) do
+            Assert.Equal(collar.Part,part.Part)
+            Assert.Equal(collar.Rotation,part.Rotation)
+            Assert.Equal(collar.Position.X,part.Position.X)
+            Assert.Equal(collar.Position.Y,part.Position.Y)
+            Assert.True(WalkerMotionSpace.fitsFixed [part] [wall;gear])
+        let offAxis = {wall with Position={wall.Position with X=wall.Position.X+1.0}}
+        let source =
+            {request.Source with
+                Bodies=request.Source.Bodies |> List.map (fun choice ->
+                    if choice.Body=ground then {choice with Parts=[offAxis]} else choice)}
+        Assert.Equal<WalkerGenome list>([source],WalkerPackaging.bearingStackOptions {request with Source=source})
+
+    [<Fact>]
+    let ``retained collar load walls cannot be accepted beyond catalog axle reach`` () =
+        let request = fixture ()
+        let body,gear = request.Drive.Gears |> List.find (fun (body,_) -> body<>request.Drive.Root)
+        let collar = {gear with Id="unreachable-collar";Part="3713.dat";Position={gear.Position with Z=600.0}}
+        let source =
+            {request.Source with
+                Bodies=request.Source.Bodies |> List.map (fun choice ->
+                    if choice.Body=body then {choice with Parts=collar::choice.Parts} else choice)}
+        let attempts = WalkerPackaging.realize {request with Source=source} 1
+        Assert.All(attempts,fun attempt -> Assert.True(attempt.Construction.IsNone))
+        Assert.Contains(attempts |> List.collect _.Gates,fun gate -> gate.Code="unsupported-output-axle-span")
+
+    [<Fact>]
+    let ``retained interface overlap learns only selected producers before target and drive enumeration`` () =
+        let request = fixture ()
+        let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> failwith)
+        let healthy = WalkerPackaging.walkingInterfaceConflicts request screened |> Result.defaultWith (Realization.json >> failwith)
+        Assert.Empty healthy
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        let moving = request.Source.Bodies |> List.filter (fun body -> body.Body<>ground) |> List.collect _.Parts
+                     |> List.find (fun part ->
+                         List.contains part.Part ["32523.dat";"32316.dat";"32524.dat";"32525.dat";"32526.dat";"32271.dat";"32063.dat";"6632.dat"])
+        let collider = {moving with Id="fixed-interference"}
+        let source =
+            {request.Source with
+                Bodies=request.Source.Bodies |> List.map (fun body ->
+                    if body.Body=ground then {body with Parts=collider::body.Parts} else body)}
+        let request = {request with Source=source}
+        let oracle = "early-stock-predicate"
+        let initial = WalkerConstructionTheory.start request oracle 32 16
+        let expand = WalkerConstructionTheory.expansion request oracle
+        let rec select remaining proof =
+            Assert.True(remaining>0,"Expected a checked conflict before target enumeration.")
+            match expand proof (ConstructionSearch.knowledge initial) with
+            | Branch(goal,choices) ->
+                Assert.DoesNotContain(goal,["targets";"drive";"motor-mount"])
+                Assert.NotEmpty choices
+                select (remaining-1) (ConstructionSearch.apply proof choices.Head)
+            | BlockedBy(gate,bindings) -> proof,gate,bindings
+            | other -> failwith $"Expected an early checked local conflict, got {Realization.json other}."
+        let proof,gate,bindings = select 5 initial.Frontier.Head
+        Assert.Equal("retained-interface-stock-overlap",gate.Code)
+        Assert.Equal<Set<string>>(set ["motor-layout";"frame";"walking"],bindings |> List.map fst |> Set.ofList)
+        let learned,witness = ConstructionSearch.next expand {initial with Frontier=[proof]}
+        Assert.True(witness.IsNone)
+        let nogood = Assert.Single learned.Nogoods
+        Assert.Equal("local-predicate",nogood.Feedback.Authority)
+        Assert.Equal<(string * string) list>(bindings,nogood.Bindings)
+        Assert.Equal(initial.Scope,nogood.Feedback.Scope)
+
+    [<Fact>]
     let ``motor layout choices reroot only same signed rate shafts and preserve solved gait`` () =
         let program,genome = WalkerSeeds.fourBar 4
         let unwrap result = result |> Result.defaultWith (Realization.json >> failwith)

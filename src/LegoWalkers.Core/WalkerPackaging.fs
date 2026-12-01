@@ -107,7 +107,7 @@ type WalkerSupportPlanning = {
 }
 
 module WalkerPackaging =
-    let version = "packaging-realization-v29"
+    let version = "packaging-realization-v30"
     let maximumAttempts = 2
     let maximumAnchorChoices = 64
     let private zAxis = Vec3.create 0 0 1
@@ -496,6 +496,62 @@ module WalkerPackaging =
                 Connections=request.Source.Connections |> List.filter (fun c -> not(remove.Contains c.Placement.Id))}
         WalkerMotionSpace.reserveWithGround request.GroundClearance screened genome
 
+    let bearingStackOptions (request: WalkerPackagingRequest) =
+        let frame,removed = scaffold request
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        let shaftBodies =
+            request.Program.Hinges |> List.choose (fun hinge ->
+                if hinge.A.Body=ground then Some hinge.B.Body
+                elif hinge.B.Body=ground then Some hinge.A.Body else None)
+            |> Set.ofList
+        let repair preferOutside =
+            let mutable changed = false
+            let bodies = request.Source.Bodies |> List.map (fun body ->
+                let gears = request.Drive.Gears |> List.filter (fun (id,_) -> id=body.Body) |> List.map snd
+                if not(shaftBodies.Contains body.Body) || gears.IsEmpty then body else
+                let retained = body.Parts |> List.filter (fun part ->
+                    not(removed.Contains part.Id) && (Catalog.gearTeeth part.Part).IsNone)
+                let mutable stock = retained
+                let parts = body.Parts |> List.map (fun collar ->
+                    if removed.Contains collar.Id || not(List.contains collar.Part ["3713.dat";"4265c.dat"])
+                       || abs collar.Rotation.Z.Z<0.999 then collar else
+                    let gear = gears |> List.minBy (fun gear -> Vec3.distance gear.Position collar.Position)
+                    if abs(gear.Position.X-collar.Position.X)>1e-6 || abs(gear.Position.Y-collar.Position.Y)>1e-6 then collar else
+                    let half = if collar.Part="3713.dat" then 10.0 else 5.0
+                    let seats = frame |> List.collect (fun part ->
+                        ports part |> List.collect (fun (port,point,axis) ->
+                            if port.Kind=RoundHole && abs axis.Z>0.999
+                               && abs(point.X-collar.Position.X)<1e-6 && abs(point.Y-collar.Position.Y)<1e-6 then
+                                let wall = Catalog.socketHalfThickness part.Part
+                                [point.Z-wall-half;point.Z+wall+half]
+                            else []))
+                    let choices =
+                        seats |> List.distinct |> List.filter (fun depth ->
+                            (depth-gear.Position.Z)*(collar.Position.Z-gear.Position.Z)>0.0)
+                        |> List.map (fun depth -> {collar with Position={collar.Position with Z=depth}})
+                        |> List.filter (fun candidate ->
+                            WalkerMotionSpace.fitsFixed [candidate]
+                                (frame @ gears @ (stock |> List.filter (fun part -> part.Id<>collar.Id))))
+                        |> List.sortBy (fun candidate ->
+                            let distance = abs(candidate.Position.Z-gear.Position.Z)
+                            (if preferOutside then -distance else abs(candidate.Position.Z-collar.Position.Z)),candidate.Position.Z)
+                    match choices with
+                    | [] -> collar
+                    | candidate::_ ->
+                        changed <- changed || candidate<>collar
+                        stock <- stock |> List.map (fun part -> if part.Id=collar.Id then candidate else part)
+                        candidate)
+                {body with Parts=parts})
+            if changed then Some {request.Source with Bodies=bodies} else None
+        [request.Source] @ ([false;true] |> List.choose repair) |> List.distinct
+
+    let walkingInterfaceConflicts (request: WalkerPackagingRequest) screened =
+        let walking = {request with Drive={request.Drive with Gears=[]}}
+        let frame,_ = scaffold walking
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        motionSpace walking screened |> Result.map (fun space ->
+            WalkerMotionSpace.conflicts space ground frame)
+
     let rebuildRequestWithFeet pairedPlateFeet (s: ScreenedMotion) (source: WalkerGenome) =
         let g,footGates =
             if pairedPlateFeet then
@@ -664,7 +720,9 @@ module WalkerPackaging =
                         let motor = request.Targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement
                         activeGoal <- "motor-mount"
                         activeRule <- "select-stock-motor-mount-motif"
-                        let motorOptions = motorMountOptions motor |> List.filter (fun (_,parts) -> fits ground parts)
+                        let motorOptions =
+                            if failure.IsSome then []
+                            else motorMountOptions motor |> List.filter (fun (_,parts) -> fits ground parts)
                         let motorMounts =
                             if failure.IsSome then []
                             elif motorOptions.IsEmpty then

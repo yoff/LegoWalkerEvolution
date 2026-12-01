@@ -12,6 +12,24 @@ module WalkerScaffold =
                 Some(Vec3.add part.Position (Rotation.apply part.Rotation port.Position))
             else None)
 
+    let private components (pins: WalkerPlacement list) (parts: WalkerPlacement list) =
+        let rec collect connected remaining =
+            let neighbors,rest = remaining |> List.partition (fun part ->
+                pins |> List.exists (fun pin ->
+                    WalkerStructural.engaged pin part
+                    && connected |> List.exists (WalkerStructural.engaged pin)))
+            if neighbors.IsEmpty then connected,rest
+            else collect (connected @ neighbors) rest
+        let rec partition remaining = [
+            match remaining with
+            | [] -> ()
+            | part::rest ->
+                let connected,rest = collect [part] rest
+                yield connected
+                yield! partition rest
+        ]
+        partition parts
+
     let balanceForSource (request: WalkerPackagingRequest) (source: WalkerGenome) =
         request.Balance |> Option.map (fun model ->
             let original = (request.Source.Bodies |> List.collect _.Parts) @ request.Source.Mounts
@@ -66,19 +84,24 @@ module WalkerScaffold =
                 not(removed.Contains c.Placement.Id) && List.exists retainedJoint c.Hinges)
             |> List.map _.Placement
         let fixedParts,backbone = frame |> List.partition (fun p -> interfaces |> List.exists (fun pin -> WalkerStructural.engaged pin p))
-        let attachments = retainedMounts |> List.choose (fun pin ->
-            let fixedSocket = fixedParts |> List.tryPick (fun part ->
-                WalkerStructural.engagedPorts pin part |> List.tryPick (fun (port,point) ->
-                    if port.Kind=RoundHole && abs((Rotation.apply part.Rotation port.Axis).Z)>0.999 then Some point else None))
-            if backbone |> List.exists (WalkerStructural.engaged pin) then
-                fixedSocket |> Option.map (fun socket ->
-                    let part = fixedParts |> List.find (WalkerStructural.engaged pin)
-                    let available = sockets part |> List.filter (fun point ->
-                        interfaces |> List.forall (fun pivot ->
-                            WalkerStructural.engagedPorts pivot part |> List.forall (fun (_,occupied) ->
-                                Vec3.distance point occupied>1e-6)))
-                    pin.Id,(socket::available |> List.distinct))
-            else None)
+        let oldAttachments = retainedMounts |> List.filter (fun pin ->
+            fixedParts |> List.exists (WalkerStructural.engaged pin)
+            && backbone |> List.exists (WalkerStructural.engaged pin))
+        let oldAttachmentIds = oldAttachments |> List.map _.Id |> Set.ofList
+        let keptMounts = retainedMounts |> List.filter (fun pin -> not(oldAttachmentIds.Contains pin.Id))
+        let attachments =
+            components (keptMounts @ interfaces) fixedParts |> List.map (fun parts ->
+                let available =
+                    parts |> List.collect (fun part ->
+                        sockets part |> List.filter (fun point ->
+                            interfaces @ keptMounts |> List.forall (fun pin ->
+                                WalkerStructural.engagedPorts pin part |> List.forall (fun (_,occupied) ->
+                                    Vec3.distance point occupied>1e-6))))
+                    |> List.distinct
+                let previous = parts |> List.collect (fun part ->
+                    oldAttachments |> List.collect (fun pin ->
+                        WalkerStructural.engagedPorts pin part |> List.map snd)) |> Set.ofList
+                available |> List.sortBy (fun socket -> not(previous.Contains socket)))
         let walking = {request with Drive={request.Drive with Gears=[]}}
         WalkerPackaging.motionSpace walking screened |> Result.map (fun space ->
             let checkedParts = Dictionary<WalkerPlacement,bool>()
@@ -101,25 +124,42 @@ module WalkerScaffold =
                         accepted
                 report part
                 accepted
+            let covered structural (pin: WalkerPlacement) =
+                let engaged = structural |> List.filter (WalkerStructural.engaged pin)
+                let low,high = Catalog.shaftRange pin.Part
+                engaged.Length=2
+                && WalkerPackaging.contactCapacityDeficit pin structural 0=0
+                && engaged |> List.forall (fun part ->
+                    WalkerStructural.engagedPorts pin part |> List.forall (fun (_,point) ->
+                        let along = Vec3.dot (Vec3.subtract point pin.Position) pin.Rotation.X
+                        let wall = Catalog.socketHalfThickness part.Part
+                        along-wall>=low-1e-6 && along+wall<=high+1e-6))
+            let reserved = WalkerMotionSpace.envelopes space
+            let topShifts =
+                if reserved.IsEmpty || backbone.IsEmpty then []
+                else
+                    let sweptTop = reserved |> List.minBy _.Low.Y |> _.Low.Y
+                    let backboneBottom = backbone |> List.map WalkerMotionSpace.partEnvelope |> List.maxBy _.High.Y |> _.High.Y
+                    let shift = 20.0 * System.Math.Floor((sweptTop-20.0-backboneBottom)/20.0)
+                    [Vec3.create 0 (min -20.0 shift) 0]
             let shifts =
                 [Vec3.create 0 -24 0;Vec3.create 0 -48 0;Vec3.create 0 -72 0
                  Vec3.create -40 -24 0;Vec3.create 40 -24 0
                  Vec3.create 0 -24 -40;Vec3.create 0 -24 40]
+                @ topShifts |> List.distinct
             let alternatives = seq {
                 if not backbone.IsEmpty && not fixedParts.IsEmpty && not attachments.IsEmpty then
                     for delta in shifts do
                         for side in [1;-1] do
                             let moved = backbone |> List.map (fun p -> {p with Position=Vec3.add p.Position delta})
-                            let oldAttachments = attachments |> List.map fst |> Set.ofList
-                            let mounts = retainedMounts |> List.filter (fun p -> not(oldAttachments.Contains p.Id))
-                                         |> List.map (fun p ->
+                            let mounts = keptMounts |> List.map (fun p ->
                                              if backbone |> List.exists (WalkerStructural.engaged p) then
                                                  {p with Position=Vec3.add p.Position delta}
                                              else p)
                             let anchors = moved |> List.collect sockets |> List.distinct
                             let parts,pins = ResizeArray<WalkerPlacement>(),ResizeArray<WalkerPlacement>()
                             let mutable possible = (moved @ fixedParts @ mounts) |> List.forall clear
-                            for index,(_,socketChoices) in List.indexed attachments do
+                            for index,socketChoices in List.indexed attachments do
                                 if possible then
                                     let prefix = $"{namespacePrefix}-{index}"
                                     let fixedStock = moved @ fixedParts @ List.ofSeq parts
@@ -142,9 +182,7 @@ module WalkerScaffold =
                                                     let allPins = connectors @ [mount]
                                                     let structural = fixedStock @ beams
                                                     if clear mount && WalkerMotionSpace.fitsFixed [mount] (fixedStock @ occupied)
-                                                       && allPins |> List.forall (fun pin ->
-                                                           (structural |> List.filter (WalkerStructural.engaged pin) |> List.length)=2
-                                                           && WalkerPackaging.contactCapacityDeficit pin structural 0=0) then
+                                                       && List.ofSeq pins @ allPins |> List.forall (covered structural) then
                                                         Some(beams,allPins)
                                                     else None))
                                     match route with
@@ -154,9 +192,9 @@ module WalkerScaffold =
                                 {Goal="frame";Rule="relocate-backbone-and-route-walking-sockets"
                                  Fixed=fixedParts |> List.map WalkerMotionSpace.partEnvelope
                                  Candidate=(moved @ List.ofSeq parts) |> List.map WalkerMotionSpace.partEnvelope
-                                 Reserved=WalkerMotionSpace.envelopes space;Conflicts=[]
+                                 Reserved=reserved;Conflicts=[]
                                  Checked=examined;Rejected=rejected;CacheHits=hits}))
-                            if possible then
+                            if possible && pins |> Seq.forall (covered (moved @ fixedParts @ List.ofSeq parts)) then
                                 let kept = sourceGround.Parts |> List.filter (fun p -> removed.Contains p.Id || request.Targets |> List.exists (fun t -> t.Placement.Id=p.Id))
                                 yield {request.Source with
                                            Bodies=request.Source.Bodies |> List.map (fun b ->

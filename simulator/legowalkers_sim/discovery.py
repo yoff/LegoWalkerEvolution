@@ -75,7 +75,7 @@ POLICY = {
     "topologyMutation": True,
     "construction": {"version": "technic-construction-v11",
                      "motionFirstBuilder": {
-                         "version": "sampled-motion-ground-reservation-v3",
+                         "version": "sampled-motion-ground-reservation-v4",
                          "theoryVersion": MOTION_CARRY_POLICY["theoryVersion"],
                          "packagingVersion": MOTION_CARRY_POLICY["packagingVersion"],
                          "scaffold": "Search backbone relocations and stock reconnections to retained walking sockets; original chassis remains an alternative.",

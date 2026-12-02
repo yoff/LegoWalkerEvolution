@@ -12,7 +12,7 @@ type WalkerAxialStackPlanning = {
 }
 
 module WalkerAxialStack =
-    let version = "joint-axial-stack-planning-v1"
+    let version = "joint-axial-stack-planning-v2"
     let maximumStates = 2048
     let maximumLayouts = 24
     let maximumAlternatives = 12
@@ -181,7 +181,11 @@ module WalkerAxialStack =
                 routes |> List.collect (fun drive ->
                     WalkerPackaging.compactDriveStacks {request with Source=source;Drive=drive}))
             |> Seq.distinct |> Seq.toList
-        let ranked = RankedCandidates.create (fun choice -> choice<>request,WalkerPackaging.axialStackScore choice) [planned;[request]]
+        // The inherited stack is reserved below; inheritance must not outrank axle reachability.
+        let ranked =
+            RankedCandidates.create (fun choice ->
+                let unreachable,overlaps,span = WalkerPackaging.axialStackScore choice
+                unreachable,overlaps,choice<>request,span) [planned;[request]]
         let crankIds = groups |> List.filter (fun ((_,role),_) -> role="@crank") |> List.collect snd |> List.map fst |> Set.ofList
         let crankKey (choice: WalkerPackagingRequest) =
             choice.Source.Bodies |> List.collect _.Parts |> List.filter (fun part -> crankIds.Contains part.Id)

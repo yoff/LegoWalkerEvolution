@@ -4,7 +4,7 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v44"
+    let version = "walker-construction-theory-v45"
     let familyStatesPerSlice = 16
     let familyKinds =
         ["motor-shaft-and-facing";"joint-axial-stack";"link-and-connector-realization";"component-placement"
@@ -330,9 +330,13 @@ module WalkerConstructionTheory =
             && WalkerMotionSpace.fitsFixed [motor] (route.Drive.Gears |> List.map snd))
         |> fun candidates ->
             RankedCandidates.createBy (fun route -> identity route.Drive) (fun route ->
+                // Prefer reachable load/bearing walls before preserving a legacy gear route.
+                let unreachable,overlaps,span = WalkerPackaging.axialStackScore route
+                unreachable,overlaps,
                 not(legacy |> List.exists (fun original -> original.Drive=route.Drive)),
                 route.Drive.Gears |> List.sumBy (fun (_,gear) -> WalkerClearance.initialOverlapRisk motor gear),
-                abs((route.Drive.Gears |> List.find (fun (body,_) -> body=route.Drive.Root) |> snd).Position.Z-root.Position.Z))
+                abs((route.Drive.Gears |> List.find (fun (body,_) -> body=route.Drive.Root) |> snd).Position.Z-root.Position.Z),
+                span)
                 [candidates]
 
     let motorDriveOptions request = motorDriveCandidates request |> RankedCandidates.toList

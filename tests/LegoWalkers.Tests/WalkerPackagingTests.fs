@@ -168,6 +168,40 @@ module WalkerPackagingTests =
             WalkerMotionSpace.fits space "shaft-1" [axle])
 
     [<Fact>]
+    let ``full Jansen search reaches a drive with real axle domains in fewer than one hundred states`` () =
+        let unwrap result = Result.defaultWith (Realization.json >> failwith) result
+        let program,source = JansenSeeds.sharedWalker 4
+        let request = WalkerPackaging.rebuildRequest (Realization.screen program 72 |> unwrap) source
+        let request =
+            {request with
+                Targets=request.Targets |> List.map (fun target ->
+                    let tolerance =
+                        if target.Placement.Id=source.MotorPart then Vec3.create 0 0 240
+                        else Vec3.create 240 240 240
+                    {target with ToleranceLdu=tolerance})}
+        let oracle = "bounded-drive-coverage"
+        let expand = WalkerConstructionTheory.expansion request oracle
+        let mutable state = WalkerConstructionTheory.start request oracle 99 64
+        let mutable qualifying = None
+        let observe (state: ConstructionSearchState) (proof: ConstructionProof) outcome =
+            match outcome with
+            // Frame production runs the selected drive's sampled, hardware-clear axle domains first.
+            | Some(Branch("frame",choices)) when not choices.IsEmpty ->
+                qualifying <- Some(state.Visited,proof)
+            | _ -> ()
+        while qualifying.IsNone && state.Visited<99 && (not state.Frontier.IsEmpty || not state.Deferred.IsEmpty) do
+            let next,witness =
+                ConstructionSearch.nextObserved observe expand {state with MaximumStates=state.Visited+1}
+            Assert.True(witness.IsNone,"Coverage must be measured before completing the construction.")
+            state <- next
+        Assert.True(qualifying.IsSome,$"No axle-feasible selected drive after {state.Visited} actual states.")
+        let visited,proof = qualifying.Value
+        Assert.InRange(visited,1,99)
+        Assert.Equal<string list>(["motor-layout";"axial-stack";"walking";"targets";"drive"],proof.Steps |> List.map _.Goal)
+        let continued,_ = ConstructionSearch.next expand {state with MaximumStates=state.Visited+1}
+        Assert.Contains(continued.Domains,fun domain -> domain.Goal="motor-mount")
+
+    [<Fact>]
     let ``axial stance changes refresh the transverse support estimate`` () =
         let request = fixture ()
         let model =

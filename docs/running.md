@@ -70,6 +70,21 @@ Successful preparation enables Resume but does not start an episode or authorize
 additional trials. Failures retain the previous active version and partial outputs
 for diagnosis. A restart records interrupted preparation rather than retrying it.
 
+For the same operation from a terminal, keep the campaign dashboard running and use:
+
+```sh
+.venv/bin/python scripts/prepare_runtime.py
+```
+
+The script uses the dashboard's preparation action, waits for completion, and checks
+that trial accounting is unchanged and the runtime is pinned and stopped. It never
+resumes an episode, grants trials, or edits the archive directly. It also waits for
+an already-running preparation without starting another. Use `--port` for a
+non-default dashboard or `--timeout` to change the 600-second wait; a timeout
+does not cancel server-side preparation. After implementation changes, restart
+the dashboard first. Start it with `sh scripts/dashboard.sh` if it is not running.
+Workers must already be stopped; the script does not stop them for you.
+
 After Resume, named contribution jobs and candidate planning/building/screening
 stages report expensive import, construction and admission work, including attempt
 numbers and elapsed startup time. A bounded construction timeout or rejection is

@@ -143,7 +143,7 @@ feasibility pruning, not a new bearing topology or an engagement certificate;
 stock centering, motor-channel checks, clearance and independent admission remain
 mandatory.
 
-Construction theory v44 resolves motor layout, axial stack, walking-stock repairs
+Construction theory v45 resolves motor layout, axial stack, walking-stock repairs
 and collar seats, hardware targets and final drive geometry before frame routing. Hardware planning
 uses the immutable walking interfaces rather than the replaceable old backbone.
 The chassis reservation includes the selected gears. Each driven shaft must first
@@ -160,11 +160,29 @@ The standalone chassis APIs still expose walking-only geometric planning.
 used by construction. The unchanged inherited source remains an explicit legacy
 candidate; it is not labeled drive-clear and still faces every downstream gate.
 Chassis plan scopes include their reservation, so walking-only and drive-aware
-refinements cannot exchange checked search evidence. No outer or inner search
-bound has been increased. The walking production owns retained moving stock and
+refinements cannot exchange checked search evidence. The walking production owns retained moving stock and
 the drive production owns gears; the subsequent frame production introduces support
 and joint-preservation obligations for its actual selected source. Neither final
 drive planes nor retained moving stock can change after chassis routing.
+
+Axial-stack and drive ordering rank unsupported axle spans and initial axle
+overlaps before inherited/legacy choices. Inheritance still precedes span
+minimization: compactness alone must not starve existing complete constructions.
+These scores reuse bounded static geometry advice; sampled motion-clear stock
+domains remain authoritative. The existing domain and outer search caps are unchanged.
+
+Chassis v4 can also change the orientation of retained support components, not
+just their free support routes. If inherited interface stock fails clearance, it
+tries quarter-turn swivels about an occupied socket, checks at most 128 partial
+interface states and retains at most eight joint arrangements. Incompatible
+partial arrangements are pruned before extending them. Every previously engaged retained socket must
+remain at its original position, coaxial with its unchanged pin and fully covered
+by real stock walls. Free sockets move with the component; moving links,
+connection placements and feet do not. Combined arrangements must preserve the
+selected drive's common axle options before backbone/support routing begins.
+Existing per-arrangement routing and refinement caps remain unchanged. This
+widens the chassis grammar without treating an anchored bracket as immovable or
+certifying a complete walker from a connected frame alone.
 
 Empty pre-frame axle domains learn only motor-layout, axial-stack, walking, targets
 and drive bindings. During physical replay, frame bindings are added

@@ -1,5 +1,7 @@
 namespace LegoWalkers
 
+open System.IO
+open System.Text.Json
 open Xunit
 
 module WalkerScaffoldTests =
@@ -28,6 +30,89 @@ module WalkerScaffoldTests =
                && Vec3.length(Vec3.cross delta pin.Rotation.X)<1e-6
                && along>=low-1e-6 && along<=high+1e-6 then Some along
             else None)
+
+    [<Fact>]
+    let ``central drive chassis refines anchored joints and retains a common stock axle per shaft`` () =
+        use fixture =
+            JsonDocument.Parse(File.ReadAllText(Path.Combine(__SOURCE_DIRECTORY__,"../fixtures/jansen-central-drive-chassis.json")))
+        let options = JsonSerializerOptions(PropertyNamingPolicy=JsonNamingPolicy.CamelCase)
+        let request = fixture.RootElement.GetProperty("request").Deserialize<WalkerPackagingRequest>(options)
+        let screened = Realization.screen request.Program 72 |> unwrap
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        let removed = Set.ofList request.ObsoletePartIds
+        let hardware = request.Targets |> List.map _.Placement
+        let targetIds = hardware |> List.map _.Id |> Set.ofList
+        let stock (source: WalkerGenome) =
+            ((source.Bodies |> List.find (fun body -> body.Body=ground) |> _.Parts) @ source.Mounts)
+            |> List.filter (fun part -> not(removed.Contains part.Id || targetIds.Contains part.Id))
+        let walking =
+            {request.Source with
+                Bodies=request.Source.Bodies |> List.map (fun body ->
+                    {body with
+                        Parts=(body.Parts |> List.filter (fun part -> not(removed.Contains part.Id) && (Catalog.gearTeeth part.Part).IsNone))
+                              @ (request.Drive.Gears |> List.filter (fun (id,_) -> id=body.Body) |> List.map snd)})
+                Connections=request.Source.Connections |> List.filter (fun connection -> not(removed.Contains connection.Placement.Id))}
+        let space = WalkerMotionSpace.reserveWithGround request.GroundClearance screened walking |> unwrap
+        let covers (axle: WalkerPlacement) part =
+            let engaged = contacts axle part
+            let low,high = Catalog.shaftRange axle.Part
+            not engaged.IsEmpty && engaged |> List.forall (fun along ->
+                let wall = Catalog.socketHalfThickness part.Part
+                along-wall>=low-1e-6 && along+wall<=high+1e-6)
+        let axleDomains =
+            fixture.RootElement.GetProperty("axles").EnumerateArray() |> Seq.map (fun domain ->
+                let body = domain.GetProperty("body").GetString()
+                let axles = domain.GetProperty("options").Deserialize<WalkerPlacement list>(options)
+                Assert.NotEmpty axles
+                for axle in axles do
+                    let low,high = Catalog.shaftRange axle.Part
+                    Assert.True(axle.Position.Z+low<=domain.GetProperty("minimum").GetDouble()+1e-6)
+                    Assert.True(axle.Position.Z+high>=domain.GetProperty("maximum").GetDouble()-1e-6)
+                    Assert.True(WalkerMotionSpace.fits space body [axle])
+                    Assert.True(WalkerMotionSpace.fitsFixed [axle] hardware)
+                body,axles) |> Seq.toList
+        let retainsAxles parts =
+            axleDomains |> List.forall (fun (_,axles) ->
+                axles |> List.exists (fun axle ->
+                    WalkerMotionSpace.fitsFixed [axle] (parts |> List.filter (covers axle >> not))))
+        Assert.False(retainsAxles (stock request.Source))
+        let candidates =
+            WalkerScaffold.driveCandidateOptionsProgressObserved None None request screened |> unwrap
+            |> BoundedCandidates.toList |> List.filter ((<>) request.Source)
+        Assert.NotEmpty candidates
+        let driven = request.Program.Motor.Body::(request.Program.Transmissions |> List.collect (fun edge -> [edge.Input;edge.Output])) |> Set.ofList
+        let joints =
+            request.Source.Connections |> List.filter (fun connection ->
+                connection.Hinges |> List.exists (fun id ->
+                    request.Program.Hinges |> List.exists (fun hinge ->
+                        hinge.Id=id && ((hinge.A.Body=ground && not(driven.Contains hinge.B.Body))
+                                        || (hinge.B.Body=ground && not(driven.Contains hinge.A.Body))))))
+            |> List.map _.Placement
+        for candidate in candidates do
+            let parts = stock candidate
+            let structural,pins = parts |> List.partition (fun part -> (Catalog.get part.Part).Connector.IsNone)
+            Assert.True(retainsAxles parts)
+            Assert.True(WalkerMotionSpace.fits space ground parts)
+            Assert.True(WalkerMotionSpace.fitsFixed parts (parts @ hardware @ joints))
+            Assert.Equal<WalkerPivotChoice list>(request.Source.Connections,candidate.Connections)
+            Assert.Equal<WalkerFootChoice list>(request.Source.Feet,candidate.Feet)
+            let originals = stock request.Source
+            let anchored = originals |> List.filter (fun part -> joints |> List.exists (fun pin -> not((contacts pin part).IsEmpty)))
+            Assert.Contains(anchored,fun original -> structural |> List.exists (fun part -> part.Id=original.Id && part<>original))
+            for original in anchored do
+                let refined = structural |> List.find (fun part -> part.Id=original.Id)
+                for pin in joints do
+                    Assert.Equal<float list>(contacts pin original,contacts pin refined)
+            for pin in pins do
+                Assert.Equal(2,structural |> List.filter (fun part -> not((contacts pin part).IsEmpty)) |> List.length)
+                Assert.All(structural |> List.filter (fun part -> not((contacts pin part).IsEmpty)),
+                           fun part -> Assert.True(covers pin part))
+            let rec connected reached remaining =
+                let neighbors,rest = remaining |> List.partition (fun part ->
+                    pins |> List.exists (fun pin ->
+                        not((contacts pin part).IsEmpty) && reached |> List.exists (fun other -> not((contacts pin other).IsEmpty))))
+                if neighbors.IsEmpty then rest.IsEmpty else connected (reached @ neighbors) rest
+            Assert.True(connected [structural.Head] structural.Tail)
 
     let private withoutFreeSocket index (request: WalkerPackagingRequest) =
         let id = $"leg-{index}-frame-upright-0"

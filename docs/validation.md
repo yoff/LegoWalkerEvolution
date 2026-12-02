@@ -12,7 +12,7 @@ seed passes. No powered trials were authorized for repository preparation.
 - The offline proof adapter compiles against the current types, and the symbolic
   Trudge construction example passes without running a dynamic trial.
 - An earlier complete F# run passed **231 tests**. Current construction validation
-  covers **285 passing tests outside `WalkerEvolutionTests`**; the three
+  covers **287 passing tests outside `WalkerEvolutionTests`**; the three
   reproduced baseline SVG failures and unverified remainder are detailed below.
 - The earlier focused Python seed, carry-forward, repair, native discovery, screening,
   parallel accounting, upgrade and Workbench suite passes:
@@ -239,6 +239,63 @@ open. Controlled full-assembly probes reject fixed payload placements or the
 four-bar source's prescribed non-foot ground clearance; no gate was relaxed to
 publish a success. The planner tests establish checked frame alternatives and
 global refinement, not a fully admitted replacement robot.
+
+### Drive coverage and anchored chassis refinement
+
+Theory v45 and axial-stack planning v2 rank unsupported axle spans and initial
+axle overlaps before inheritance. Inheritance remains ahead of span minimization;
+ranking compactness first regressed complete witnesses and was not retained.
+No new motion-domain enumeration or larger existing search cap was introduced.
+
+The archived Jansen request now reaches three drive-aware frame choices at
+**state 6**, below the requested 100-state threshold, in about **84 seconds**.
+The selected arrangement has all gears at 40 LDU, shaft-4 motor at
+(280, 0, -90) facing -Z, and crank planes -15/135 LDU. Its seven sampled,
+hardware-clear stock axle domains retain **18/1/1/15/2/1/1** options from 85
+placements screened. This is measured through the actual construction search,
+not by querying a drive domain alone. Six states does not mean six geometric
+checks: existing bounded stack, hardware and frame enumeration still runs.
+The regression stops only after a nonempty frame branch passes axle preflight.
+All **99 packaging/construction-search tests** pass, including the four complete
+construction witnesses.
+
+For the separate diagnostic arrangement at 60 LDU, chassis v4 resolves a more
+specific grammar limitation: anchored far-side brackets themselves blocked every
+viable shaft-1/5 axle. Socket-preserving support-component swivels allow two newly
+planned, connected, sampled-motion/hardware-clear frames. The first retains
+common axle domains **18/2/1/15/1/2/1** across all frame members together.
+The portable central-drive fixture regression independently checks socket and
+connection preservation, stock-pin wall coverage, connectivity and clearance;
+all **eight scaffold tests** pass. Existing route/refinement caps are unchanged;
+the new interface-arrangement domain retains at most eight results from at most
+128 partial states, pruning incompatible prefixes before extending them.
+
+The integrated covering run passes **287 F# tests outside `WalkerEvolutionTests`**
+and **62 Python carry/preparation tests**, with one integration deselected. The
+final focused drive regression also continues through selection of a new frame
+to motor-mount production, rather than stopping at a merely offered frame.
+The CLI builds with zero warnings/errors.
+
+A Z3-backed replay of the archived request reaches the selected new frame at
+state 7 and produces a **complete local construction at state 110**, in about
+113-116 seconds. Standard export writes its 225-part model and 109-step proof.
+The two final replay runs find the axle-feasible drive at state 6 in about 81-90
+seconds. Z3 performs 110 consistency checks and one reported successful joint
+support model; no learned clause is counted as pruning a state.
+
+Independent screening reconstructs **32 rigid bodies, 43 joints, six gear meshes
+and one motor**, passes payload mass layout and loads the model at time zero.
+Maximum initial hinge closure error is about **0.00129 mm**. Admission then
+correctly rejects two moving-leg contacts: lower-drive/upper-triangle stock on
+legs `jansen-0-1` and `jansen-1-0` overlaps by about **0.325 mm**, above the
+unchanged 0.1 mm gate. No chassis part appears in those contact pairs. This is
+not an admitted walker: full-phase screening was not reached, and no dynamic
+trial was run.
+
+A separate bounded packaging attempt on the fixed 60-LDU diagnostic frame still
+rejects at `packaging-motor-1`; that does not contradict the complete 40-LDU
+search witness or prove all motor supports impossible. No live campaign was
+upgraded for these changes.
 
 ### Archive ownership and filesystem recovery
 

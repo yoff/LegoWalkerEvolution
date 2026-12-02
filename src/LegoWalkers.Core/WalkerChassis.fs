@@ -57,12 +57,14 @@ type internal ChassisInterfaces = {
 }
 
 module WalkerChassis =
-    let version = "stock-chassis-planning-v3"
+    let version = "stock-chassis-planning-v4"
     let maximumPlans = 8
     let maximumRefinementStates = 128
     let maximumRoutesPerSupport = 8
     let maximumSegments = 4
     let maximumCandidates = 2
+    let maximumInterfaceArrangements = 8
+    let maximumInterfaceStates = 128
     let private stock = ["32523.dat",40.0<ldu>;"32316.dat",80.0<ldu>;"32524.dat",120.0<ldu>;"32525.dat",200.0<ldu>]
     let private identity value = Export.sha256(Realization.json value)
     let private point raw : Point3<InstanceSpace> = LDrawGeometry.point raw
@@ -395,13 +397,64 @@ module WalkerChassis =
         let state,candidate = ConstructionSearch.nextObserved observe expand initial
         {Plan=plan;Search=state;Candidate=candidate}
 
+    let private jointInterfaces space acceptsDrive context =
+        let clear parts =
+            WalkerMotionSpace.fits space context.Ground parts && acceptsDrive parts
+            && WalkerMotionSpace.fitsFixed parts parts
+        if clear context.FixedParts then [context] else
+        let occupied = context.InterfacePins @ context.KeptMounts
+        let alternatives support =
+            let contacts =
+                occupied |> List.collect (fun pin ->
+                    support.Parts |> List.collect (fun part ->
+                        WalkerStructural.engagedPorts pin part |> List.map (fun (_,position) -> pin,part.Id,position)))
+            match contacts with
+            | [] -> [support]
+            | (_,_,pivot)::_ ->
+                [0.0;Math.PI/2.0; -Math.PI/2.0;Math.PI] |> List.choose (fun angle ->
+                    let turn = Rotation.aroundZ angle
+                    let move position = Vec3.add pivot (Rotation.apply turn (Vec3.subtract position pivot))
+                    let parts = support.Parts |> List.map (fun part ->
+                        {part with Position=move part.Position
+                                   Rotation={X=Rotation.apply turn part.Rotation.X
+                                             Y=Rotation.apply turn part.Rotation.Y
+                                             Z=Rotation.apply turn part.Rotation.Z}})
+                    // A swivel may change free routing sockets, never a retained joint's socket or wall coverage.
+                    let preservesJoints =
+                        contacts |> List.forall (fun (pin,id,position) ->
+                            let part = parts |> List.find (fun part -> part.Id=id)
+                            WalkerStructural.engagedPorts pin part |> List.exists (fun (_,candidate) ->
+                                Vec3.distance position candidate<1e-6 && WalkerConstruction.socketWallCovered pin part))
+                    if preservesJoints && clear parts && WalkerMotionSpace.fitsFixed parts occupied then
+                        Some {Parts=parts;Sockets=support.Sockets |> List.map (LDrawGeometry.rawPoint >> move >> point)}
+                    else None)
+                |> List.distinct
+        let mutable visited = 0
+        let rec arrangements selected remaining = seq {
+            match remaining with
+            | [] -> yield selected
+            | support::rest when visited<maximumInterfaceStates ->
+                for choice in alternatives support do
+                    if visited<maximumInterfaceStates then
+                        visited <- visited+1
+                        let next = selected @ [choice]
+                        if clear (next |> List.collect _.Parts) then
+                            yield! arrangements next rest
+            | _ -> ()
+        }
+        arrangements [] context.Supports |> Seq.truncate maximumInterfaceArrangements
+        |> Seq.map (fun supports -> {context with Supports=supports;FixedParts=supports |> List.collect _.Parts})
+        |> Seq.toList
+
     let internal refinements progress inspect request space acceptsDrive context =
         let retainedPins = context.KeptMounts |> List.filter (fun pin ->
             context.FixedParts |> List.filter (WalkerStructural.engaged pin) |> List.length = 2)
         let occupied = context.InterfacePins @ retainedPins
-        plans request space context.Supports context.Prefix
-        |> BoundedCandidates.toList
-        |> Seq.map (refine progress inspect request space acceptsDrive context.FixedParts context.KeptMounts occupied)
+        jointInterfaces space acceptsDrive context
+        |> Seq.collect (fun context ->
+            plans request space context.Supports context.Prefix
+            |> BoundedCandidates.toList
+            |> Seq.map (refine progress inspect request space acceptsDrive context.FixedParts context.KeptMounts occupied))
 
     let planAndRefineProgressObserved progress inspect request =
         WalkerPackaging.validate request |> Result.bind (fun () ->

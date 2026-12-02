@@ -12,7 +12,7 @@ seed passes. No powered trials were authorized for repository preparation.
 - The offline proof adapter compiles against the current types, and the symbolic
   Trudge construction example passes without running a dynamic trial.
 - An earlier complete F# run passed **231 tests**. Current construction validation
-  covers **282 passing tests outside `WalkerEvolutionTests`**; the three
+  covers **283 passing tests outside `WalkerEvolutionTests`**; the three
   reproduced baseline SVG failures and unverified remainder are detailed below.
 - The earlier focused Python seed, carry-forward, repair, native discovery, screening,
   parallel accounting, upgrade and Workbench suite passes:
@@ -115,9 +115,40 @@ The recorded rejections are:
 
 These are repeated search outcomes, not counts of independent mechanical causes.
 This closes the demonstrated missing inward/bent frame connection, not complete
-robot admission. Final covering runs pass **282 F# tests outside
+robot admission. The v41 covering runs passed **282 F# tests outside
 `WalkerEvolutionTests`** and **171 Python consumer tests**, with one Python skip
 and three deselections; the CLI builds without warnings or errors.
+
+Construction theory v42 checks all driven shafts' fixed wall intervals before
+motor-mount and axle choices, then reuses those same measured requirements for
+stock refinement. A regression adds an unreachable retained load on a later
+shaft and checks early rejection, named wall-depth diagnostics, exact producer
+bindings and retained local-predicate authority. Existing complete packaging
+witness tests continue to pass. The current covering runs pass **283 F# tests
+outside `WalkerEvolutionTests`** and **171 Python consumer tests**, with one
+Python skip and three deselections; the CLI builds without warnings or errors.
+
+The isolated v42 replay retains the same archived parent, reservation, 512-state
+budget and eight visited layout frame domains. It reaches 16 drive-domain
+contexts rather than 12, but still stops at the state bound without an export
+or dynamic trial. Its reported constructor elapsed time is about 390 seconds;
+this is not a wall-clock speedup claim. Rejections are:
+
+- 9 retained-interface stock overlaps;
+- 118 hardware/reserved-motion conflicts;
+- 16 empty motion-clear motor-mount domains;
+- 74 unsupported output-axle spans, each with a scoped learned predicate;
+- 236 output-axle domains with no motion-clear stock choice.
+
+The 74 span rejections replace 261 repeated outcomes in v41; they are not 74
+independent physical defects. Search records 83 local clauses in total and zero
+clause-pruned states: earlier rejection avoids opening irrelevant branches.
+The first span diagnostic now exposes a later shaft (`shaft-3`) needing 260 LDU
+across its gear, bearing and retained collar walls, before earlier axle choices.
+This is feasibility/search improvement, not a new physical bearing layout.
+Axle clearance remains the largest recorded downstream rejection category;
+bounded exhaustion does not establish that other stock or bearing topologies
+are impossible.
 
 Independent admission of a complete robot using a newly planned chassis remains
 open. Controlled full-assembly probes reject fixed payload placements or the

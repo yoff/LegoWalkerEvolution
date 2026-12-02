@@ -103,6 +103,50 @@ module WalkerPackagingTests =
         Assert.Contains(attempts |> List.collect _.Gates,fun gate -> gate.Code="unsupported-output-axle-span")
 
     [<Fact>]
+    let ``unreachable later shaft learns its wall span before motor and earlier axle choices`` () =
+        let request = fixture ()
+        let body,gear = request.Drive.Gears |> List.find (fun (body,_) -> body<>request.Drive.Root)
+        let load = {gear with Id="unreachable-later-load";Part="3713.dat";Position={gear.Position with Z=600.0}}
+        let source =
+            {request.Source with
+                Bodies=request.Source.Bodies |> List.map (fun choice ->
+                    if choice.Body=body then {choice with Parts=load::choice.Parts} else choice)}
+        let request = {request with Source=source}
+        let oracle = "early-all-shaft-wall-coverage"
+        let initial = WalkerConstructionTheory.start request oracle 32 16
+        let expand = WalkerConstructionTheory.expansion request oracle
+        let rec select remaining proof =
+            Assert.True(remaining>0,"Expected a stock-span rejection before motor mounts or axle stock are selected.")
+            match expand proof (ConstructionSearch.knowledge initial) with
+            | Branch(goal,choices) ->
+                Assert.DoesNotContain(goal,["motor-mount";"axle-"+request.Drive.Root])
+                Assert.NotEmpty choices
+                select (remaining-1) (ConstructionSearch.apply proof choices.Head)
+            | BlockedBy(gate,bindings) -> proof,gate,bindings
+            | _ -> failwith "Expected a producer-scoped axle-span conflict."
+        let proof,gate,bindings = select 6 initial.Frontier.Head
+        Assert.Equal("unsupported-output-axle-span",gate.Code)
+        Assert.Equal<Set<string>>(set ["motor-layout";"frame";"walking";"targets";"drive"],bindings |> List.map fst |> Set.ofList)
+        use details = JsonDocument.Parse gate.Diagnostics[1]
+        Assert.Equal(body,details.RootElement.GetProperty("body").GetString())
+        let minimum = details.RootElement.GetProperty("minimumLdu").GetDouble()
+        let maximum = details.RootElement.GetProperty("maximumLdu").GetDouble()
+        let reach = Catalog.axleParts |> List.map (Catalog.shaftRange >> fun (low,high) -> high-low) |> List.max
+        Assert.True(maximum-minimum>reach)
+        let wall =
+            details.RootElement.GetProperty("walls").EnumerateArray()
+            |> Seq.find (fun wall -> wall.GetProperty("part").GetString()=load.Id)
+        let half = Catalog.socketHalfThickness load.Part
+        let loadDepths = wall.GetProperty("depthsLdu").EnumerateArray() |> Seq.map _.GetDouble() |> Seq.toList
+        Assert.Equal<float list>([load.Position.Z-half;load.Position.Z+half],loadDepths)
+        Assert.True(minimum<=List.min loadDepths && maximum>=List.max loadDepths)
+        let learned,witness = ConstructionSearch.next expand {initial with Frontier=[proof]}
+        Assert.True(witness.IsNone)
+        let nogood = Assert.Single learned.Nogoods
+        Assert.Equal("local-predicate",nogood.Feedback.Authority)
+        Assert.Equal<(string * string) list>(bindings,nogood.Bindings)
+
+    [<Fact>]
     let ``retained interface overlap learns only selected producers before target and drive enumeration`` () =
         let request = fixture ()
         let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> failwith)

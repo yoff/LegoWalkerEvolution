@@ -4,7 +4,7 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v41"
+    let version = "walker-construction-theory-v42"
     let familyStatesPerSlice = 16
     let familyKinds =
         ["motor-shaft-and-facing";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"
@@ -853,6 +853,11 @@ module WalkerConstructionTheory =
                         | Some branch,_ -> Error branch
                         | None,Error gate when gate.Code="retained-nonfoot-ground-clearance" ->
                             let bindings = physicalSteps |> List.filter (fun step -> List.contains step.Goal ["frame";"walking";"drive"])
+                                           |> List.map (fun step -> step.Goal,step.Choice)
+                            Error(BlockedBy(gate,bindings))
+                        | None,Error gate when gate.Code="unsupported-output-axle-span" ->
+                            let bindings = physicalSteps |> List.filter (fun step ->
+                                List.contains step.Goal ["motor-layout";"frame";"walking";"targets";"drive"])
                                            |> List.map (fun step -> step.Goal,step.Choice)
                             Error(BlockedBy(gate,bindings))
                         | None,Error gate when gate.Code="bounded-support-domain-empty" ->

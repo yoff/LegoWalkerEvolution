@@ -12,16 +12,17 @@ from .mass_layout import mass_layout_gate
 from .payload import load_profile
 
 POLICY = {
-    "version": "motion-first-carry-forward-v11",
+    "version": "motion-first-carry-forward-v12",
     "samples": 96, "groundClearanceLdu": 8,
-    "packagingVersion": "packaging-realization-v30",
-    "theoryVersion": "walker-construction-theory-v41",
+    "packagingVersion": "packaging-realization-v31",
+    "theoryVersion": "walker-construction-theory-v42",
     "constraintSolver": "z3-finite-construction-v2; required and frozen with the campaign compiler",
     "footClearance": "Validated one/two-plate stacks on aligned 3701 ankle bricks use nonpenetration checks; all other non-contact parts retain the requested margin.",
     "scaffold": "Plan a shared stock backbone and per-interface supports with bounded global backtracking; retain legacy relocations and the original frame. Conservative swept reservations, connector wall coverage and independent whole-assembly admission remain mandatory; connected is not certified rigid.",
     "chassisPlanning": {"version": "stock-chassis-planning-v2", "maximumPlans": 8, "maximumStatesPerPlan": 128,
                         "maximumRoutesPerSupport": 8, "maximumSegmentsPerMember": 4, "maximumFrameCandidates": 2},
     "chassisSupportRouting": "Joint socket/departure choices try both axial sides at 20/40 LDU. Interleave stock chains with existing bounded 2–5-beam bent routes before global support refinement; neither family may starve the other.",
+    "axleReachPreflight": "Compute all fixed bearing/load wall intervals before motor/axle choices. Unsupported catalogue spans learn only motor-layout/frame/walking/targets/drive bindings, with named wall-depth witnesses; later clearance and full engagement checks remain mandatory.",
     "search": "Use growing 16..128-state depth-first slices, prioritize least-visited layout prefixes and checkpoint deferred alternatives. Propagate connector compatibility and resolve covered finite axle domains using exact scoped conflicts; truncated routes do not prove physical impossibility.",
     "maximumBuildAttempts": 4, "plateLayers": [1, 2],
     "preserves": "Reference walking motion and electrical control; old physical stock is realization advice.",

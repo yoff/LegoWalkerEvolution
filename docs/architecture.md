@@ -95,6 +95,17 @@ connectivity and admission gates remain mandatory. Collar reservation envelopes
 bound the circular rim independently of shaft phase; they do not rotate an
 imaginary square with the shaft.
 
+Packaging computes every driven shaft's required axial interval before selecting
+motor mounts or axle stock. One shared measured requirement owns gear walls,
+proposed bearing walls, retained coaxial load walls and root motor sockets; actual
+stock refinement reuses that interval. If no catalog axle spans it, the diagnostic
+names the contributing wall depths and learns a predicate scoped only to
+motor-layout, frame, walking, target and drive choices. Earlier axle selections
+and motor-mount alternatives cannot repair that fixed interval. This is early
+feasibility pruning, not a new bearing topology or an engagement certificate;
+stock centering, motor-channel checks, clearance and independent admission remain
+mandatory.
+
 Retained frame/walking interfaces are checked before enumerating payload targets,
 drive stock or support routes. A checked sampled stock-envelope overlap learns a
 local predicate scoped to the selected motor-layout, frame and walking producers.

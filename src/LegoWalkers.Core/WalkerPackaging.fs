@@ -107,7 +107,7 @@ type WalkerSupportPlanning = {
 }
 
 module WalkerPackaging =
-    let version = "packaging-realization-v30"
+    let version = "packaging-realization-v31"
     let maximumAttempts = 2
     let maximumAnchorChoices = 64
     let private zAxis = Vec3.create 0 0 1
@@ -483,6 +483,72 @@ module WalkerPackaging =
         if motor.Rotation.Z.Z>0.0 then maximum<=motor.Position.Z+20.0+1e-6
         else minimum>=motor.Position.Z-20.0-1e-6
 
+    type private AxleWallRequirement = {
+        Hinge: MotionHinge
+        Body: string
+        RequestedAxle: WalkerPlacement
+        Gears: WalkerPlacement list
+        OwnedParts: WalkerPlacement list
+        Planes: float list
+        Walls: (string * float<ldu> list) list
+        Minimum: float<ldu>
+        Maximum: float<ldu>
+    }
+
+    let private axleWallRequirements (request: WalkerPackagingRequest) remove ground =
+        let gears = request.Drive.Gears |> List.groupBy fst |> List.map (fun (body,parts) -> body,parts |> List.map snd) |> Map.ofList
+        let axles = request.Drive.Axles |> Map.ofList
+        let driven = request.Program.Motor.Body::(request.Program.Transmissions |> List.collect (fun edge -> [edge.Input;edge.Output])) |> Set.ofList
+        let bearings = request.Program.Hinges |> List.filter (fun hinge ->
+            (hinge.A.Body=ground && driven.Contains hinge.B.Body) || (hinge.B.Body=ground && driven.Contains hinge.A.Body))
+        bearings |> List.fold (fun result hinge ->
+            result |> Result.bind (fun requirements ->
+                let body = if hinge.A.Body=ground then hinge.B.Body else hinge.A.Body
+                match Map.tryFind body axles,Map.tryFind body gears with
+                | Some axle,Some gears ->
+                    let gear = gears.Head
+                    let owned = request.Source.Bodies |> List.tryFind (fun choice -> choice.Body=body)
+                                |> Option.map _.Parts |> Option.defaultValue []
+                                |> List.filter (fun part -> not(Set.contains part.Id remove))
+                    let planes = driveBearingPlanes request body gears
+                    let walls =
+                        [
+                            for gear in gears do
+                                yield gear.Id,[gear.Position.Z-10.0;gear.Position.Z+10.0]
+                            for index,plane in List.indexed planes do
+                                yield $"bearing-{body}-{index}",[plane-10.0;plane+10.0]
+                            for part in owned do
+                                for port,point,axis in ports part do
+                                    if port.Kind=AxleHole && abs axis.Z>0.999
+                                       && abs(point.X-gear.Position.X)<1e-5 && abs(point.Y-gear.Position.Y)<1e-5 then
+                                        let half = Catalog.socketHalfThickness part.Part
+                                        yield part.Id,[point.Z-half;point.Z+half]
+                            if body=request.Drive.Root then
+                                let motor = request.Targets |> List.find (fun target -> target.Placement.Id=request.Source.MotorPart) |> _.Placement
+                                for port,point,_ in ports motor do
+                                    if port.Kind=AxleHole then yield motor.Id,[point.Z]
+                        ]
+                        |> List.map (fun (id,depths) -> id,depths |> List.map (fun depth -> depth*1.0<ldu>))
+                    let depths = walls |> List.collect snd
+                    Ok(requirements @ [{
+                        Hinge=hinge;Body=body;RequestedAxle=axle;Gears=gears;OwnedParts=owned;Planes=planes
+                        Walls=walls;Minimum=List.min depths;Maximum=List.max depths
+                    }])
+                | _ -> Error(error "incomplete-drive-stock" [$"Missing gear or axle for {body}."]))) (Ok [])
+
+    let private spanningAxleStock requirement =
+        Catalog.axleParts |> List.filter (fun part ->
+            let low,high = Catalog.shaftRange part
+            (high-low)*1.0<ldu> >= requirement.Maximum-requirement.Minimum-1e-6<ldu>)
+
+    let private axleSpanDiagnostics requirement = [
+        $"Required bearing/load socket wall span for {requirement.Body} is {float(requirement.Maximum-requirement.Minimum):G6} LDU."
+        Realization.json {|
+            body=requirement.Body;minimumLdu=float requirement.Minimum;maximumLdu=float requirement.Maximum
+            walls=requirement.Walls |> List.map (fun (part,depths) -> {|part=part;depthsLdu=depths |> List.map float|})
+        |}
+    ]
+
     let internal motionSpace (request: WalkerPackagingRequest) screened =
         let _,remove = scaffold request
         let genome =
@@ -717,6 +783,16 @@ module WalkerPackaging =
                             failure<-Some(error "hardware-enters-reserved-motion-space"
                                 (conflicts |> List.truncate 16 |> List.map (fun c ->
                                     $"{c.Part} / {c.Obstacle} at input {c.InputAngleRadians:G8} rad")))
+                        let axleRequirements =
+                            if failure.IsSome then []
+                            else
+                                match axleWallRequirements request remove ground with
+                                | Error gate -> failure<-Some gate;[]
+                                | Ok requirements ->
+                                    for requirement in requirements do
+                                        if failure.IsNone && (spanningAxleStock requirement).IsEmpty then
+                                            failure<-Some(error "unsupported-output-axle-span" (axleSpanDiagnostics requirement))
+                                    requirements
                         let motor = request.Targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement
                         activeGoal <- "motor-mount"
                         activeRule <- "select-stock-motor-mount-motif"
@@ -899,49 +975,21 @@ module WalkerPackaging =
                                             addedParts.AddRange parts;addedPins.AddRange pins
                                             derivation.Add $"Support({prefix}) -> {rule}"
                         let gearMap = request.Drive.Gears |> List.groupBy fst |> List.map (fun (body,gears) -> body,gears |> List.map snd) |> Map.ofList
-                        let axleMap = request.Drive.Axles |> Map.ofList
-                        let driveBodies = request.Program.Motor.Body::(request.Program.Transmissions |> List.collect (fun t -> [t.Input;t.Output])) |> Set.ofList
-                        let bearings = request.Program.Hinges |> List.filter (fun h ->
-                            (h.A.Body=ground && driveBodies.Contains h.B.Body) || (h.B.Body=ground && driveBodies.Contains h.A.Body))
+                        let bearings = axleRequirements |> List.map _.Hinge
                         let bearingChoices = ResizeArray<_>()
                         let bearingSupports = ResizeArray<_>()
-                        for hinge in bearings do
-                            let body = if hinge.A.Body=ground then hinge.B.Body else hinge.A.Body
+                        for requirement in axleRequirements do
+                            let hinge,body = requirement.Hinge,requirement.Body
                             if pending.IsSome || failure.IsSome then ()
-                            elif not(axleMap.ContainsKey body && gearMap.ContainsKey body) then
-                                failure<-Some(error "incomplete-drive-stock" [$"Missing gear or axle for {body}."])
                             else
-                                let requestedAxle,gears = axleMap[body],gearMap[body]
+                                let requestedAxle,gears = requirement.RequestedAxle,requirement.Gears
                                 let gear = gears.Head
-                                let ownedParts = request.Source.Bodies |> List.tryFind (fun b -> b.Body=body)
-                                                 |> Option.map _.Parts |> Option.defaultValue []
-                                                 |> List.filter (fun p -> not(remove.Contains p.Id))
-                                let socketWalls = ownedParts |> List.collect (fun p ->
-                                    ports p |> List.choose (fun (port,point,axis) ->
-                                        if port.Kind=AxleHole && abs axis.Z>0.999
-                                           && abs(point.X-gear.Position.X)<1e-5 && abs(point.Y-gear.Position.Y)<1e-5 then
-                                            let half = Catalog.socketHalfThickness p.Part
-                                            Some [point.Z-half;point.Z+half]
-                                        else None) |> List.concat)
-                                let motorSockets =
-                                    if body=request.Drive.Root then
-                                        request.Targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart)
-                                        |> _.Placement |> ports |> List.choose (fun (port,point,_) ->
-                                            if port.Kind=AxleHole then Some point.Z else None)
-                                    else []
-                                let planes = driveBearingPlanes request body gears
-                                let wallDepths = (gears |> List.collect (fun gear -> [gear.Position.Z-10.0;gear.Position.Z+10.0]))
-                                                @ (planes |> List.collect (fun z -> [z-10.0;z+10.0]))
-                                                @ socketWalls
-                                let minimum = List.min (wallDepths @ motorSockets)
-                                let maximum = List.max (wallDepths @ motorSockets)
+                                let ownedParts,planes = requirement.OwnedParts,requirement.Planes
+                                let minimum,maximum = float requirement.Minimum,float requirement.Maximum
                                 let motorTarget = request.Targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement
                                 if body=request.Drive.Root && not(motorOutputAllows motorTarget minimum maximum) then
                                     failure<-Some(error "motor-shaft-through-housing" ["Required bearing/load sockets extend past the supported motor output channel."])
-                                let span = maximum-minimum
-                                let stocks = Catalog.axleParts |> List.filter (fun part ->
-                                    let low,high = Catalog.shaftRange part
-                                    high-low>=span-1e-6)
+                                let stocks = spanningAxleStock requirement
                                 let spanningAxles = stocks |> List.collect (fun part ->
                                     let low,high = Catalog.shaftRange part
                                     let centers =
@@ -969,7 +1017,7 @@ module WalkerPackaging =
                                             |> List.truncate 4 |> List.map (fun c -> $"{c.Part} / {c.Obstacle} at input {c.InputAngleRadians:G8} rad"))
                                         |> Option.defaultValue []
                                     failure<-Some(error (if spanningAxles.IsEmpty then "unsupported-output-axle-span" else "no-motion-clear-output-axle")
-                                        ($"Required bearing/load socket wall span for {body} is {span:G6} LDU."::conflicts))
+                                        (axleSpanDiagnostics requirement @ conflicts))
                                 if failure.IsNone then
                                     match select ("axle-"+body) "stock-axle-wall-coverage" [body]
                                                  (axleChoices |> RankedCandidates.collect (fun _ -> ()) (List.singleton >> List.singleton)) with

@@ -143,9 +143,37 @@ feasibility pruning, not a new bearing topology or an engagement certificate;
 stock centering, motor-channel checks, clearance and independent admission remain
 mandatory.
 
-Retained frame/walking interfaces are checked before enumerating payload targets,
-drive stock or support routes. A checked sampled stock-envelope overlap learns a
-local predicate scoped to the selected motor-layout, frame and walking producers.
+Construction theory v44 resolves motor layout, axial stack, walking-stock repairs
+and collar seats, hardware targets and final drive geometry before frame routing. Hardware planning
+uses the immutable walking interfaces rather than the replaceable old backbone.
+The chassis reservation includes the selected gears. Each driven shaft must first
+have a motion-clear real stock axle covering its complete measured wall interval.
+The planner does not reserve a provisional longest axle: every partial and complete
+frame must leave at least one common stock option per shaft across its selected
+members. Fully covered coaxial sockets may be legitimate bearing contacts; these
+planning allowances do not certify bearing attachment or final connectivity.
+Actual axle selection reuses the same stock-placement enumerator and rechecks all
+shafts during physical replay, before motor mounts or earlier axle choices.
+
+The standalone chassis APIs still expose walking-only geometric planning.
+`WalkerScaffold.driveCandidateOptionsProgressObserved` is the coordinated path
+used by construction. The unchanged inherited source remains an explicit legacy
+candidate; it is not labeled drive-clear and still faces every downstream gate.
+Chassis plan scopes include their reservation, so walking-only and drive-aware
+refinements cannot exchange checked search evidence. No outer or inner search
+bound has been increased. The walking production owns retained moving stock and
+the drive production owns gears; the subsequent frame production introduces support
+and joint-preservation obligations for its actual selected source. Neither final
+drive planes nor retained moving stock can change after chassis routing.
+
+Empty pre-frame axle domains learn only motor-layout, axial-stack, walking, targets
+and drive bindings. During physical replay, frame bindings are added
+when that choice determines the measured stock. Earlier axle selections and
+motor mounts are not causes of an empty later-shaft domain.
+
+Retained frame/walking interfaces are checked before motor mounts, axle selection
+or support routes. A checked sampled stock-envelope overlap learns a local
+predicate scoped to the selected layout, stack, targets, drive, frame and walking producers.
 The diagnostic retains structured part/obstacle/phase witnesses and the reservation
 version. It is not a mesh collision proof, a continuous-motion proof, or a claim
 that a finite routing domain is globally impossible.

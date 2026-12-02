@@ -12,17 +12,18 @@ from .mass_layout import mass_layout_gate
 from .payload import load_profile
 
 POLICY = {
-    "version": "motion-first-carry-forward-v13",
+    "version": "motion-first-carry-forward-v14",
     "samples": 96, "groundClearanceLdu": 8,
-    "packagingVersion": "packaging-realization-v32",
-    "theoryVersion": "walker-construction-theory-v43",
+    "packagingVersion": "packaging-realization-v33",
+    "theoryVersion": "walker-construction-theory-v44",
     "constraintSolver": "z3-finite-construction-v2; required and frozen with the campaign compiler",
     "footClearance": "Validated one/two-plate stacks on aligned 3701 ankle bricks use nonpenetration checks; all other non-contact parts retain the requested margin.",
     "scaffold": "Plan a shared stock backbone and per-interface supports with bounded global backtracking; retain legacy relocations and the original frame. Conservative swept reservations, connector wall coverage and independent whole-assembly admission remain mandatory; connected is not certified rigid.",
-    "chassisPlanning": {"version": "stock-chassis-planning-v2", "maximumPlans": 8, "maximumStatesPerPlan": 128,
+    "chassisPlanning": {"version": "stock-chassis-planning-v3", "maximumPlans": 8, "maximumStatesPerPlan": 128,
                         "maximumRoutesPerSupport": 8, "maximumSegmentsPerMember": 4, "maximumFrameCandidates": 2},
     "chassisSupportRouting": "Joint socket/departure choices try both axial sides at 20/40 LDU. Interleave stock chains with existing bounded 2–5-beam bent routes before global support refinement; neither family may starve the other.",
-    "axleReachPreflight": "Compute all fixed bearing/load wall intervals before motor/axle choices. Unsupported catalogue spans learn only motor-layout/axial-stack/frame/walking/targets/drive bindings, with named wall-depth witnesses; later clearance and full engagement checks remain mandatory.",
+    "axleReachPreflight": "Before chassis routing, check real motion-clear stock domains on every shaft for the selected walking stock/hardware/drive. Empty domains learn motor-layout/axial-stack/walking/targets/drive bindings. Recheck during physical replay with frame bindings; motor and earlier axle choices are not causes. Named wall-depth witnesses, full engagement and independent admission remain mandatory.",
+    "driveChassisCoordination": "Finalize walking-stock repairs and collar seats, then select bounded hardware and final drive geometry before chassis routing. Reserve the actual gears and retain a common viable stock axle option per shaft across all selected frame members. Original frames remain explicit legacy candidates with full downstream checks. Frame refinement introduces physical support obligations; later stages cannot silently move gears or walking stock.",
     "axialStackPlanning": {"version": "joint-axial-stack-planning-v1", "maximumStates": 2048,
                           "maximumLayouts": 24, "maximumAlternatives": 12,
                           "policy": "Before chassis reservation, jointly vary passive-link/crank layers by 0/+/-20/+/-40 LDU, including bounded stance-width changes. Refit real pivot pins and explore central gear planes and collar seats. Planar gait is fixed; fresh reservations, support estimates and independent admission remain mandatory."},

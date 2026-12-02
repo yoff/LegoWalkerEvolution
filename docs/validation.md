@@ -12,7 +12,7 @@ seed passes. No powered trials were authorized for repository preparation.
 - The offline proof adapter compiles against the current types, and the symbolic
   Trudge construction example passes without running a dynamic trial.
 - An earlier complete F# run passed **231 tests**. Current construction validation
-  covers **284 passing tests outside `WalkerEvolutionTests`**; the three
+  covers **285 passing tests outside `WalkerEvolutionTests`**; the three
   reproduced baseline SVG failures and unverified remainder are detailed below.
 - The earlier focused Python seed, carry-forward, repair, native discovery, screening,
   parallel accounting, upgrade and Workbench suite passes:
@@ -190,6 +190,49 @@ but fewer drive contexts (12 rather than 16); lower rejection totals are not
 proof of better overall search or mechanical feasibility. The replay verifies
 that new stacks participate in actual construction, not that any complete Jansen
 has been admitted. The live campaign remains unchanged.
+
+### Coordinated drive and chassis planning
+
+Construction theory v44 finalizes walking-stock repairs and collar seats, selects
+hardware and drive geometry, and then routes the chassis against the selected
+gears and viable real axle domains. It rejects a blocked later shaft before frame,
+motor-mount or earlier axle choices. Named wall diagnostics and learned predicates
+retain only already selected causal producers. Frame production now introduces
+the support and exact-joint-preservation obligations for its actual source.
+The standalone walking-only chassis planner remains available for geometric
+diagnostics; its results are not mislabeled drive-clear.
+
+The covering run passes **285 F# tests outside `WalkerEvolutionTests`** and
+**171 Python consumer tests**, with one Python skip and three deselections.
+After sharing unchanged reference/program/clock motion samples across drive
+branches and shortening the centered-motor regression to use the common conflict
+helper, **eight focused F# cases** and **50 Python carry/preparation cases** pass
+again. The four existing complete-construction witness cases remain intact and
+pass at the unchanged 512-state bound. The CLI builds without warnings or errors.
+No independent-admission or clearance gate was relaxed.
+
+A source-level probe reconstructs the illustrated Jansen restack, motor placement
+and gear arrangements. The outer gear plane at 170 LDU now rejects immediately
+with `no-motion-clear-output-axle`, without generating chassis alternatives.
+The central plane at 60 LDU passes the all-shaft axle-domain precheck, but the
+bounded drive-aware chassis grammar produces no new frame in that context.
+Only the explicitly retained inherited frame remains, subject to all downstream
+checks. This is honest early coordination/rejection, not a new successful Jansen
+or evidence that a compatible chassis is physically impossible.
+
+The final isolated archived Jansen replay reaches the unchanged 512-state bound
+in about 277 seconds, without an export or dynamic trial. It visits seven
+layout/stack/walking/target domains and 32 drive-domain contexts. All visited
+drive choices reject before frame enumeration: 294 empty motion-clear axle
+domains and 164 unsupported wall spans. All 458 learned clauses retain
+local-predicate authority and exactly the selected motor-layout, axial-stack,
+walking, targets and drive bindings; none includes a future frame or motor/axle
+choice. Zero states are counted as clause-pruned, and deferred branches remain.
+This replay therefore demonstrates earlier checked rejection, not a successful
+coordinated Jansen frame or better overall search coverage. The separate central
+plane probe above exercises the drive-aware chassis planner. An earlier
+development replay was interrupted after repeated unchanged motion sampling was
+identified; it is not the final result. No live campaign was modified.
 
 Independent admission of a complete robot using a newly planned chassis remains
 open. Controlled full-assembly probes reject fixed payload placements or the

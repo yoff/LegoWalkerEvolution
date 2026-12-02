@@ -57,7 +57,7 @@ type internal ChassisInterfaces = {
 }
 
 module WalkerChassis =
-    let version = "stock-chassis-planning-v2"
+    let version = "stock-chassis-planning-v3"
     let maximumPlans = 8
     let maximumRefinementStates = 128
     let maximumRoutesPerSupport = 8
@@ -192,7 +192,7 @@ module WalkerChassis =
             let highX = 20.0<ldu>*Math.Ceiling((points |> List.map Point3.x |> List.max)/20.0<ldu>)+160.0<ldu>
             let near,far = points |> List.map Point3.z |> List.min,points |> List.map Point3.z |> List.max
             let middle = near+20.0<ldu>*Math.Round((far-near)/40.0<ldu>)
-            let scope = identity(version,request)
+            let scope = identity(version,request,WalkerMotionSpace.envelopes space)
             [for row in [row;row-40.0<ldu>] do
                 for depth in [middle;near+60.0<ldu>;near-40.0<ldu>;far+40.0<ldu>] |> List.distinct do
                     let key = identity(scope,row,depth,supports)
@@ -200,12 +200,13 @@ module WalkerChassis =
                            LowX=lowX;HighX=highX;Row=row;Depth=depth;Supports=supports}]
             |> fun choices -> RankedCandidates.create (fun _ -> ()) [choices] |> RankedCandidates.bound maximumPlans []
 
-    let internal refine progress inspect (request: WalkerPackagingRequest) space (fixedParts: WalkerPlacement list) (mounts: WalkerPlacement list) (occupied: WalkerPlacement list) plan =
-        if plan.Scope<>identity(version,request) then invalidArg "plan" "Chassis plan belongs to a different construction request."
+    let internal refine progress inspect (request: WalkerPackagingRequest) space acceptsDrive (fixedParts: WalkerPlacement list) (mounts: WalkerPlacement list) (occupied: WalkerPlacement list) plan =
+        if plan.Scope<>identity(version,request,WalkerMotionSpace.envelopes space) then
+            invalidArg "plan" "Chassis plan belongs to a different construction request or reservation."
         let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
         let fixedPins = mounts |> List.filter (fun pin -> fixedParts |> List.filter (WalkerStructural.engaged pin) |> List.length = 2)
         let shaftReservations = occupied @ (request.Drive.Axles |> List.map snd)
-        let clear parts = WalkerMotionSpace.fits space ground parts
+        let clear parts = WalkerMotionSpace.fits space ground parts && acceptsDrive parts
         let shaftsOverlap (pin: WalkerPlacement) (other: WalkerPlacement) =
             pin.Id<>other.Id && Catalog.shaftsOverlap pin.Part pin.Position pin.Rotation other.Part other.Position other.Rotation
         let freeShaft (pin: WalkerPlacement) =
@@ -394,18 +395,18 @@ module WalkerChassis =
         let state,candidate = ConstructionSearch.nextObserved observe expand initial
         {Plan=plan;Search=state;Candidate=candidate}
 
-    let internal refinements progress inspect request space context =
+    let internal refinements progress inspect request space acceptsDrive context =
         let retainedPins = context.KeptMounts |> List.filter (fun pin ->
             context.FixedParts |> List.filter (WalkerStructural.engaged pin) |> List.length = 2)
         let occupied = context.InterfacePins @ retainedPins
         plans request space context.Supports context.Prefix
         |> BoundedCandidates.toList
-        |> Seq.map (refine progress inspect request space context.FixedParts context.KeptMounts occupied)
+        |> Seq.map (refine progress inspect request space acceptsDrive context.FixedParts context.KeptMounts occupied)
 
     let planAndRefineProgressObserved progress inspect request =
         WalkerPackaging.validate request |> Result.bind (fun () ->
             Realization.screen request.Program 72 |> Result.bind (fun screened ->
                 WalkerPackaging.motionSpace {request with Drive={request.Drive with Gears=[]}} screened
-                |> Result.map (fun space -> refinements progress inspect request space (interfaces request) |> Seq.toList)))
+                |> Result.map (fun space -> refinements progress inspect request space (fun _ -> true) (interfaces request) |> Seq.toList)))
 
     let planAndRefine request = planAndRefineProgressObserved None None request

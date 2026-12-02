@@ -4,11 +4,11 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v43"
+    let version = "walker-construction-theory-v44"
     let familyStatesPerSlice = 16
     let familyKinds =
-        ["motor-shaft-and-facing";"joint-axial-stack";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"
-         "required-drive-geometry";"motor-mount-motif"]
+        ["motor-shaft-and-facing";"joint-axial-stack";"link-and-connector-realization";"component-placement"
+         "required-drive-geometry";"socket-preserving-scaffold";"motor-mount-motif"]
 
     type private Alternative<'a> = {
         Key: string
@@ -172,10 +172,11 @@ module WalkerConstructionTheory =
         let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
         [goal "motor-layout" "motor-shaft-and-facing" "same signed-rate shafts and axial facing" [] false
          goal "axial-stack" "joint-axial-stack" "leg layers, crank layers and drive stack" ["motor-layout"] false
-         goal "frame" "socket-preserving-scaffold" ground ["motor-layout";"axial-stack"] false
-         goal "walking" "link-and-connector-realization" "retained walking mechanism" ["frame"] false
-         goal "targets" "component-placement" "battery,receiver,motor" ["frame";"walking"] false
-         goal "drive" "required-drive-geometry" request.Drive.Root ["walking";"targets"] false]
+         goal "walking" "link-and-connector-realization" "retained walking mechanism" ["axial-stack"] false
+         goal "targets" "component-placement" "battery,receiver,motor" ["walking"] false
+         goal "drive" "required-drive-geometry" request.Drive.Root ["targets"] false
+         goal "frame" "socket-preserving-scaffold" ground ["drive"] false
+        ]
         @ [goal "oracle" "exact-reconstruction-mass-collision-load" "complete assembly" [] true]
 
     let private driveOptionsAtPlanes extraPlanes (request: WalkerPackagingRequest) =
@@ -473,11 +474,10 @@ module WalkerConstructionTheory =
         ConstructionSearch.create (scope request oracleScope) (goals request) maximumStates maximumFrontier
         |> ConstructionSearch.withFamilyScheduling familyKinds familyStatesPerSlice
 
-    let motionTargetCandidatesProgressObserved progress inspect (request: WalkerPackagingRequest) (screened: ScreenedMotion) =
+    let private motionTargetCandidatesWithFrame progress inspect frame (request: WalkerPackagingRequest) (screened: ScreenedMotion) =
         let walking = {request with Drive={request.Drive with Gears=[]}}
         WalkerPackaging.motionSpace walking screened |> Result.map (fun space ->
             let ground = screened.Program.Bodies |> List.find _.Grounded |> _.Id
-            let frame,_ = WalkerPackaging.scaffold request
             let mutable examined,rejected = 0,0
             let report current =
                 progress |> Option.iter (fun emit ->
@@ -556,6 +556,10 @@ module WalkerConstructionTheory =
                 targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement)
             ranked |> RankedCandidates.bound 32 reserved)
 
+    let motionTargetCandidatesProgressObserved progress inspect request screened =
+        let frame,_ = WalkerPackaging.scaffold request
+        motionTargetCandidatesWithFrame progress inspect frame request screened
+
     let motionTargetCandidates request screened =
         motionTargetCandidatesProgressObserved None None request screened
 
@@ -568,7 +572,35 @@ module WalkerConstructionTheory =
 
     let motionTargetOptions request screened = motionTargetOptionsObserved None request screened
 
-    let private expansionForLayout (planner: ConstructionJointPlanner option) progress inspect expectedScope rootGoals (request: WalkerPackagingRequest) =
+    let private walkingAlternatives screened (request: WalkerPackagingRequest) (feedback: ConstructionRepairHint list) =
+        let _,removed = WalkerPackaging.scaffold request
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        let knownBodies = request.Program.Bodies |> List.map _.Id |> Set.ofList
+        let driven = request.Drive.Gears |> List.map fst |> Set.ofList
+        let bearings = request.Program.Hinges |> List.filter (fun hinge ->
+            (hinge.A.Body=ground && driven.Contains hinge.B.Body) || (hinge.B.Body=ground && driven.Contains hinge.A.Body))
+                       |> List.map _.Id |> Set.ofList
+        let sourceParts =
+            ((request.Source.Bodies |> List.collect _.Parts) @ (request.Source.Connections |> List.map _.Placement))
+            |> List.map _.Id |> Set.ofList
+        let repaired = feedback |> List.collect (fun entry ->
+            let parts = entry.Parts |> List.filter sourceParts.Contains
+            let bodies = entry.Bodies |> List.filter knownBodies.Contains
+            if (parts @ bodies).IsEmpty then []
+            else
+                let hint: WalkerConstructionFeedback = {Kind=entry.Reason;Parts=parts;Bodies=bodies}
+                WalkerConstruction.repairs screened request.Source hint 8 |> List.map _.Genome)
+        request.Source::repaired
+        |> List.collect (fun source -> WalkerPackaging.bearingStackOptions {request with Source=source})
+        |> List.distinctBy identity |> List.map (fun source ->
+            let parts =
+                (source.Bodies |> List.filter (fun body -> body.Body<>ground && knownBodies.Contains body.Body) |> List.collect _.Parts)
+                @ (source.Connections |> List.filter (fun pivot -> not(pivot.Hinges |> List.exists bearings.Contains)) |> List.map _.Placement)
+                |> List.filter (fun part -> not(removed.Contains part.Id))
+            {Key=identity source;Parts=parts;Bodies=source.Bodies |> List.filter (fun body -> body.Body<>ground) |> List.map _.Body
+             Cost=(if source=request.Source then 0.0 else 5.0);Value=source;Introduces=[];Bonds=[]})
+
+    let private expansionForDrive (planner: ConstructionJointPlanner option) progress inspect expectedScope rootGoals cachedMotion (request: WalkerPackagingRequest) =
         let mutable counterfactual = false
         let mutable counterfactualToken = System.Threading.CancellationToken.None
         let progress = progress |> Option.map (fun report -> fun entry ->
@@ -576,10 +608,6 @@ module WalkerConstructionTheory =
                 counterfactualToken.ThrowIfCancellationRequested()
                 report {entry with Phase="checking";Goal="conflict-reduction";Rule="finite-axle-counterfactual"}
             else report entry)
-        let preparing current =
-            progress |> Option.iter (fun report ->
-                report {Phase="preparing";Goal="frame";Rule="sample-layout-motion"
-                        Checked=0;Rejected=0;CacheHits=0;Current=current})
         let inspect = Some(
             fun produce ->
                 let reducing = counterfactual
@@ -589,41 +617,23 @@ module WalkerConstructionTheory =
                         let entry: WalkerConstructionInspection = produce ()
                         if reducing then {entry with Goal="conflict-reduction";Rule="finite-axle-counterfactual"}
                         else entry)))
-        preparing "Sampling reference motion."
-        let reference = Realization.screen request.Reference 72 |> Result.defaultWith (Realization.json >> invalidArg "reference")
-        preparing "Screening selected motor layout."
-        let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> invalidArg "program")
-        preparing "Sampling driven motion."
-        let frames = Motion.sample screened.Graph (reference.Frames |> List.map (fun f -> f.InputAngle*request.Drive.MotorClockScale))
-        let cachedMotion = reference,screened,frames
+        let _,screened,_ = cachedMotion
         let routeCache = Dictionary<string,BoundedCandidates<WalkerPlacement list * WalkerPlacement list>>()
         let spaceCache = Dictionary<string,Result<WalkerMotionSpace.Space,GateDecision>>()
         let fitCache = Dictionary<string * string * WalkerPlacement,bool>()
-        let targetCache = Dictionary<string,Result<BoundedCandidates<int * WalkerComponentTarget list>,GateDecision>>()
-        let driveCache = Dictionary<string,RankedCandidates<WalkerPackagingRequest>>()
         let buildCache = Dictionary<string,Result<WalkerPackagingConstruction,GateDecision>>()
         let jointProblems = Dictionary<string,ConstructionJointProblem>()
         let jointPlans = Dictionary<string,(string * string) list * ConstructionJointPlan>()
         let routeGates = Dictionary<string * string * string,GateDecision option>()
         let planWarnings = HashSet<string * string>()
-        let _,remove = WalkerPackaging.scaffold request
         let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
-        let knownBodies = request.Program.Bodies |> List.map _.Id |> Set.ofList
-        let driveBodies = request.Drive.Gears |> List.map fst |> Set.ofList
-        let bearingIds = request.Program.Hinges |> List.filter (fun h ->
-            (h.A.Body=ground && driveBodies.Contains h.B.Body) || (h.B.Body=ground && driveBodies.Contains h.A.Body))
-                         |> List.map _.Id |> Set.ofList
-        let inherited (source: WalkerGenome) =
-            (source.Bodies |> List.filter (fun b -> b.Body<>ground && knownBodies.Contains b.Body) |> List.collect _.Parts)
-            @ (source.Connections |> List.filter (fun c -> not(c.Hinges |> List.exists bearingIds.Contains)) |> List.map _.Placement)
-            |> List.filter (fun p -> not(remove.Contains p.Id))
         let frames =
-            lazy (WalkerScaffold.candidateOptionsProgressObserved progress inspect request screened |> Result.map (BoundedCandidates.mapi (fun index source ->
+            lazy (WalkerScaffold.driveCandidateOptionsProgressObserved progress inspect request screened |> Result.map (BoundedCandidates.mapi (fun index source ->
                 let frame,removed = WalkerPackaging.scaffold {request with Source=source}
                 let parts = frame @ (source.Mounts |> List.filter (fun p -> not(removed.Contains p.Id)))
-                {Key=identity source;Parts=parts;Bodies=[ground];Cost=float index;Value=source;Introduces=[];Bonds=[]})))
+                {Key=identity source;Parts=parts;Bodies=[ground];Cost=float index;Value=source
+                 Introduces=detailGoals {request with Source=source};Bonds=[]})))
         let memo = Dictionary<string,ConstructionExpansion<WalkerPackagingConstruction>>()
-        let repairsMemo = Dictionary<string,WalkerGenome list>()
         let walkingChecks = Dictionary<string,Result<WalkerMotionSpace.Conflict list,GateDecision>>()
         let axleDomains = Dictionary<string * string,ConstructionChoice list>()
         let minimizedFamilies = HashSet<string>()
@@ -634,8 +644,8 @@ module WalkerConstructionTheory =
         let expand (proof: ConstructionProof) (knowledge: ConstructionKnowledge) =
             if proof.Scope<>expectedScope then invalidArg "checkpoint" "Construction request/oracle scope changed."
             if knowledge.Scope<>expectedScope then invalidArg "knowledge" "Construction feedback scope changed."
-            let selectedDrive = proof.Steps |> List.tryFind (fun s -> s.Goal="drive")
-            if selectedDrive.IsNone && proof.Goals<>rootGoals then
+            let selectedFrame = proof.Steps |> List.tryFind (fun s -> s.Goal="frame")
+            if selectedFrame.IsNone && proof.Goals<>rootGoals then
                 invalidArg "checkpoint" "Construction obligations differ from the frozen theory."
             ConstructionSearch.validate proof |> ignore
             let conflicts = ConstructionSearch.conflictBindings expectedScope knowledge.Conflicts
@@ -647,32 +657,14 @@ module WalkerConstructionTheory =
             | _ ->
                 let byGoal = proof.Goals |> List.map (fun g -> GoalId.ofString g.Id,g) |> Map.ofList
                 let result =
-                    (frames.Value |> Result.mapError Blocked)
+                    (frames.Value |> Result.mapError (fun gate ->
+                        if List.contains gate.Code ["unsupported-output-axle-span";"no-motion-clear-output-axle";"motor-shaft-through-housing"] then
+                            let bindings = proof.Steps |> List.filter (fun step ->
+                                List.contains step.Goal ["motor-layout";"axial-stack";"walking";"targets";"drive"])
+                                           |> List.map (fun step -> step.Goal,step.Choice)
+                            BlockedBy(gate,bindings)
+                        else Blocked gate))
                     |> Result.bind (resolve proof byGoal[GoalId.ofString "frame"] "socket-preserving-scaffold")
-                    |> Result.bind (fun frameSource ->
-                        let sourceParts =
-                            ((request.Source.Bodies |> List.collect _.Parts) @ (request.Source.Connections |> List.map _.Placement))
-                            |> List.map _.Id |> Set.ofList
-                        let repaired = feedback |> List.collect (fun f ->
-                            let parts = f.Parts |> List.filter sourceParts.Contains
-                            let bodies = f.Bodies |> List.filter knownBodies.Contains
-                            if (parts @ bodies).IsEmpty then []
-                            else
-                                let hint: WalkerConstructionFeedback = {Kind=f.Reason;Parts=parts;Bodies=bodies}
-                                let key = identity (frameSource,hint)
-                                match repairsMemo.TryGetValue key with
-                                | true,genomes -> genomes
-                                | _ ->
-                                    let choices = WalkerConstruction.repairs screened frameSource hint 8 |> List.map _.Genome
-                                    repairsMemo.Add(key,choices)
-                                    choices)
-                        let options =
-                            frameSource::repaired
-                            |> List.collect (fun source -> WalkerPackaging.bearingStackOptions {request with Source=source})
-                            |> List.distinctBy identity |> List.map (fun source ->
-                                {Key=identity source;Parts=inherited source;Bodies=source.Bodies |> List.filter (fun b -> b.Body<>ground) |> List.map _.Body
-                                 Cost=(if source=frameSource then 0.0 else 5.0);Value=source;Introduces=[];Bonds=[]})
-                        resolve proof byGoal[GoalId.ofString "walking"] "import-or-feedback-link-and-pin-production" options)
                     |> Result.bind (fun source ->
                         let key = identity source
                         let overlapCheck =
@@ -691,50 +683,19 @@ module WalkerConstructionTheory =
                                  Diagnostics=["Checked conservative sampled stock envelopes, not a mesh collision proof."
                                               Realization.json (WalkerMotionSpace.version,hits)]}
                             let bindings = proof.Steps |> List.filter (fun step ->
-                                List.contains step.Goal ["motor-layout";"axial-stack";"frame";"walking"])
+                                List.contains step.Goal ["motor-layout";"axial-stack";"targets";"drive";"frame";"walking"])
                                            |> List.map (fun step -> step.Goal,step.Choice)
                             Error(BlockedBy(gate,bindings)))
                     |> Result.bind (fun source ->
-                        let targetKey = identity source
-                        let options =
-                            match targetCache.TryGetValue targetKey with
-                            | true,options -> options
-                            | _ ->
-                                let options = motionTargetCandidatesProgressObserved progress inspect
-                                                  {request with Source=source;Balance=WalkerScaffold.balanceForSource request source} screened
-                                targetCache.Add(targetKey,options)
-                                options
-                        let placements = options |> Result.map (BoundedCandidates.mapi (fun index (_,targets) ->
-                            {Key=identity (targets |> List.map _.Placement);Parts=targets |> List.map _.Placement;Bodies=[ground]
-                             Cost=float index;Value=targets;Introduces=[];Bonds=[]}))
-                        (match placements with
-                         | Error gate -> Error(Blocked gate)
-                         | Ok [] -> Error(FiniteDomainBlocked({Gate="motion-space";Outcome="reject";Code="no-motion-clear-component-placement";
-                                                  Diagnostics=["No bounded stock-envelope target assignment avoids the complete reserved gait."]},[]))
-                         | Ok placements -> resolve proof byGoal[GoalId.ofString "targets"] "place-components-outside-reserved-gait" placements)
-                        |> Result.bind (fun targets ->
-                            let key = identity(source,targets)
-                            let routes =
-                                match driveCache.TryGetValue key with
-                                | true,routes -> routes
-                                | _ ->
-                                    let routes = motorDriveCandidates
-                                                     {request with Source=source;Targets=targets;Balance=WalkerScaffold.balanceForSource request source}
-                                    driveCache.Add(key,routes)
-                                    routes
-                            let alternatives = routes |> RankedCandidates.mapi (fun index route ->
-                                {Key=identity route.Drive;Parts=route.Drive.Gears |> List.map snd;Bodies=Set.toList driveBodies
-                                 Cost=float index;Value=route;Introduces=detailGoals route;Bonds=[]})
-                            resolve proof byGoal[GoalId.ofString "drive"] "required-spur-drive-with-optional-compound-output-planes" alternatives
-                            |> Result.map (fun route ->
-                                let baseGoals = rootGoals @ detailGoals route
-                                let additional = proof.Steps |> List.collect (fun step ->
-                                    if baseGoals |> List.exists (fun g -> g.Id=step.Goal && g.Kind="mount-and-bearing") then
-                                        additionalBeamGoals step.Goal step.Parts
-                                    else [])
-                                if proof.Goals<>baseGoals @ additional then
-                                    invalidArg "checkpoint" "Construction obligations differ from the frozen theory."
-                                source,route)))
+                        let route = {request with Source=source;Balance=WalkerScaffold.balanceForSource request source}
+                        let baseGoals = rootGoals @ detailGoals route
+                        let additional = proof.Steps |> List.collect (fun step ->
+                            if baseGoals |> List.exists (fun g -> g.Id=step.Goal && g.Kind="mount-and-bearing") then
+                                additionalBeamGoals step.Goal step.Parts
+                            else [])
+                        if proof.Goals<>baseGoals @ additional then
+                            invalidArg "checkpoint" "Construction obligations differ from the frozen theory."
+                        Ok(source,route))
                     |> Result.bind (fun (source,route) ->
                         let mutable unresolved = None
                         let mutable replayed = Set.ofList ["motor-layout";"axial-stack";"frame";"walking";"targets";"drive"]
@@ -856,7 +817,7 @@ module WalkerConstructionTheory =
                             let bindings = physicalSteps |> List.filter (fun step -> List.contains step.Goal ["frame";"walking";"drive"])
                                            |> List.map (fun step -> step.Goal,step.Choice)
                             Error(BlockedBy(gate,bindings))
-                        | None,Error gate when gate.Code="unsupported-output-axle-span" ->
+                        | None,Error gate when List.contains gate.Code ["unsupported-output-axle-span";"no-motion-clear-output-axle";"motor-shaft-through-housing"] ->
                             let bindings = physicalSteps |> List.filter (fun step ->
                                 List.contains step.Goal ["motor-layout";"axial-stack";"frame";"walking";"targets";"drive"])
                                            |> List.map (fun step -> step.Goal,step.Choice)
@@ -990,6 +951,9 @@ module WalkerConstructionTheory =
         let rootGoals = goals request
         let layoutGoal = rootGoals |> List.find (fun goal -> goal.Id="motor-layout")
         let stackGoal = rootGoals |> List.find (fun goal -> goal.Id="axial-stack")
+        let walkingGoal = rootGoals |> List.find (fun goal -> goal.Id="walking")
+        let targetGoal = rootGoals |> List.find (fun goal -> goal.Id="targets")
+        let driveGoal = rootGoals |> List.find (fun goal -> goal.Id="drive")
         let alternatives =
             lazy (motorLayoutOptionsProgressObserved progress request
                   |> RankedCandidates.collect (fun _ -> ()) (fun layout ->
@@ -999,6 +963,10 @@ module WalkerConstructionTheory =
                       {Key=identity layout;Parts=[];Bodies=[];Cost=float index
                        Value=layout;Introduces=[];Bonds=[]}))
         let stacks = Dictionary<string,Alternative<WalkerPackagingRequest> list>()
+        let walking = Dictionary<string,Alternative<WalkerGenome> list>()
+        let targets = Dictionary<string,Result<Alternative<WalkerComponentTarget list> list,GateDecision>>()
+        let drives = Dictionary<string,Alternative<WalkerPackagingRequest> list>()
+        let motion = Dictionary<string,ScreenedMotion * ScreenedMotion * Result<MotionFrame list,string>>()
         let expansions = Dictionary<string,ConstructionProof -> ConstructionKnowledge -> ConstructionExpansion<WalkerPackagingConstruction>>()
         fun (proof: ConstructionProof) (knowledge: ConstructionKnowledge) ->
             if proof.Scope<>expectedScope then invalidArg "checkpoint" "Construction request/oracle scope changed."
@@ -1024,15 +992,81 @@ module WalkerConstructionTheory =
                 match resolve proof stackGoal "joint-leg-crank-and-drive-stack" choices with
                 | Error branch -> branch
                 | Ok stacked ->
-                    let key = identity stacked
-                    let expand =
-                        match expansions.TryGetValue key with
-                        | true,expand -> expand
+                    let feedback = knowledge.RepairHints |> List.filter (fun entry ->
+                        List.contains entry.Reason ["rigid-body-partition";"joint-port-engagement";"initial-self-interference";"motion-clearance"])
+                    let key = identity(stacked,feedback)
+                    let choices =
+                        match walking.TryGetValue key with
+                        | true,choices -> choices
                         | _ ->
-                            let expand = expansionForLayout planner progress inspect expectedScope rootGoals stacked
-                            expansions.Add(key,expand)
-                            expand
-                    expand proof knowledge
+                            let screened = Realization.screen stacked.Program 72 |> Result.defaultWith (Realization.json >> invalidArg "program")
+                            let choices = walkingAlternatives screened stacked feedback
+                            walking.Add(key,choices)
+                            choices
+                    match resolve proof walkingGoal "import-or-feedback-link-and-pin-production" choices with
+                    | Error branch -> branch
+                    | Ok source ->
+                        let selected = {stacked with Source=source;Balance=WalkerScaffold.balanceForSource stacked source}
+                        let key = identity selected
+                        let placements =
+                            match targets.TryGetValue key with
+                            | true,placements -> placements
+                            | _ ->
+                                let screened = Realization.screen selected.Program 72 |> Result.defaultWith (Realization.json >> invalidArg "program")
+                                let placements =
+                                    motionTargetCandidatesWithFrame progress inspect (WalkerChassis.interfaces selected).FixedParts selected screened
+                                    |> Result.map (BoundedCandidates.mapi (fun index (_,targets) ->
+                                        {Key=identity (targets |> List.map _.Placement);Parts=targets |> List.map _.Placement
+                                         Bodies=[selected.Program.Bodies |> List.find _.Grounded |> _.Id]
+                                         Cost=float index;Value=targets;Introduces=[];Bonds=[]}))
+                                targets.Add(key,placements)
+                                placements
+                        match placements |> Result.mapError Blocked
+                                         |> Result.bind (resolve proof targetGoal "place-components-outside-reserved-gait") with
+                        | Error branch -> branch
+                        | Ok targets ->
+                            let selected = {selected with Targets=targets}
+                            let key = identity selected
+                            let routes =
+                                match drives.TryGetValue key with
+                                | true,routes -> routes
+                                | _ ->
+                                    let routes = motorDriveCandidates selected |> RankedCandidates.mapi (fun index route ->
+                                        {Key=identity route.Drive;Parts=route.Drive.Gears |> List.map snd
+                                         Bodies=route.Drive.Gears |> List.map fst |> List.distinct
+                                         Cost=float index;Value=route;Introduces=[];Bonds=[]})
+                                    drives.Add(key,routes)
+                                    routes
+                            match resolve proof driveGoal "required-spur-drive-with-optional-compound-output-planes" routes with
+                            | Error branch -> branch
+                            | Ok route ->
+                                let key = identity route
+                                let expand =
+                                    match expansions.TryGetValue key with
+                                    | true,expand -> expand
+                                    | _ ->
+                                        let motionKey = identity(route.Reference,route.Program,route.Drive.MotorClockScale)
+                                        let sampled =
+                                            match motion.TryGetValue motionKey with
+                                            | true,sampled -> sampled
+                                            | _ ->
+                                                let preparing current =
+                                                    progress |> Option.iter (fun emit ->
+                                                        emit {Phase="preparing";Goal="drive";Rule="sample-layout-motion"
+                                                              Checked=0;Rejected=0;CacheHits=0;Current=current})
+                                                preparing "Sampling reference motion."
+                                                let reference = Realization.screen route.Reference 72 |> Result.defaultWith (Realization.json >> invalidArg "reference")
+                                                preparing "Screening selected motor layout."
+                                                let screened = Realization.screen route.Program 72 |> Result.defaultWith (Realization.json >> invalidArg "program")
+                                                preparing "Sampling driven motion."
+                                                let frames = Motion.sample screened.Graph (reference.Frames |> List.map (fun frame -> frame.InputAngle*route.Drive.MotorClockScale))
+                                                let sampled = reference,screened,frames
+                                                motion.Add(motionKey,sampled)
+                                                sampled
+                                        let expand = expansionForDrive planner progress inspect expectedScope rootGoals sampled route
+                                        expansions.Add(key,expand)
+                                        expand
+                                expand proof knowledge
 
     let expansionPlannedObserved planner inspect request oracleScope =
         expansionProgressObserved None planner inspect request oracleScope

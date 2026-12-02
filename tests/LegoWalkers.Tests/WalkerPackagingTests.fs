@@ -204,7 +204,7 @@ module WalkerPackagingTests =
         let request = {request with Source=source}
         let gate,bindings = learnedConflictBefore (fun goal -> goal="motor-mount" || goal.StartsWith "axle-") request
         Assert.Equal("unsupported-output-axle-span",gate.Code)
-        Assert.Equal<Set<string>>(set ["motor-layout";"axial-stack";"frame";"walking";"targets";"drive"],bindings |> List.map fst |> Set.ofList)
+        Assert.Equal<Set<string>>(set ["motor-layout";"axial-stack";"walking";"targets";"drive"],bindings |> List.map fst |> Set.ofList)
         use details = JsonDocument.Parse gate.Diagnostics[1]
         Assert.Equal(body,details.RootElement.GetProperty("body").GetString())
         let minimum = details.RootElement.GetProperty("minimumLdu").GetDouble()
@@ -220,7 +220,7 @@ module WalkerPackagingTests =
         Assert.True(minimum<=List.min loadDepths && maximum>=List.max loadDepths)
 
     [<Fact>]
-    let ``retained interface overlap learns only selected producers before target and drive enumeration`` () =
+    let ``retained interface overlap learns selected producers before motor and axle enumeration`` () =
         let request = fixture ()
         let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> failwith)
         let healthy = WalkerPackaging.walkingInterfaceConflicts request screened |> Result.defaultWith (Realization.json >> failwith)
@@ -235,9 +235,9 @@ module WalkerPackagingTests =
                 Bodies=request.Source.Bodies |> List.map (fun body ->
                     if body.Body=ground then {body with Parts=collider::body.Parts} else body)}
         let request = {request with Source=source}
-        let gate,bindings = learnedConflictBefore (fun goal -> List.contains goal ["targets";"drive";"motor-mount"]) request
+        let gate,bindings = learnedConflictBefore (fun goal -> goal="motor-mount" || goal.StartsWith "axle-") request
         Assert.Equal("retained-interface-stock-overlap",gate.Code)
-        Assert.Equal<Set<string>>(set ["motor-layout";"axial-stack";"frame";"walking"],bindings |> List.map fst |> Set.ofList)
+        Assert.Equal<Set<string>>(set ["motor-layout";"axial-stack";"targets";"drive";"frame";"walking"],bindings |> List.map fst |> Set.ofList)
 
     [<Fact>]
     let ``motor layout choices reroot only same signed rate shafts and preserve solved gait`` () =
@@ -749,34 +749,38 @@ module WalkerPackagingTests =
         Assert.Equal(domain.ReservedCount,(options |> List.map motor |> List.distinct).Length)
 
     [<Fact>]
-    let ``centered motor branch selects a compatible drive before mounting and support search`` () =
+    let ``centered motor branch rejects blocked later axles before chassis and mounting search`` () =
         let request = fixture () |> forwardFrame
         let targets = request.Targets |> List.map (fun t ->
             if t.Placement.Id=request.Source.MotorPart then {t with ToleranceLdu=Vec3.create 0 0 240} else t)
         let request = {request with Targets=WalkerConstructionTheory.targetOptions {request with Targets=targets} |> List.head}
         let request = {request with Targets=request.Targets |> List.map (fun t -> {t with ToleranceLdu=Vec3.zero})}
-        let initial = WalkerConstructionTheory.start request "centered-motor" 512 64
-        let expand = WalkerConstructionTheory.expansion request "centered-motor"
-        let mutable proof = initial.Frontier.Head
-        let foreignKnowledge = ConstructionSearch.knowledge {initial with Scope="different-oracle"}
-        Assert.Throws<System.ArgumentException>(fun () -> expand proof foreignKnowledge |> ignore) |> ignore
-        for expected in ["motor-layout";"axial-stack";"frame";"walking";"targets";"drive"] do
-            match expand proof (ConstructionSearch.knowledge initial) with
-            | Branch(goal,choices) ->
-                Assert.Equal(expected,goal)
-                Assert.NotEmpty choices
-                let choice =
-                    if goal="axial-stack" then choices |> List.find (fun choice -> choice.Step.Choice=Export.sha256(Realization.json request))
-                    else choices.Head
-                proof <- ConstructionSearch.apply proof choice
-            | other -> failwith (Realization.json other)
-        let selected = proof.Steps |> List.find (fun step -> step.Goal="drive")
-        let routes = WalkerConstructionTheory.motorDriveOptions request
-        Assert.Contains(routes,fun route -> Export.sha256(Realization.json route.Drive)=selected.Choice)
-        match expand proof (ConstructionSearch.knowledge initial) with
-        | Branch("motor-mount",choices) -> Assert.NotEmpty choices
-        | other -> failwith (Realization.json other)
-        Assert.Contains(ConstructionSearch.openGoals proof,fun goal -> goal.Id="oracle" && goal.External)
+        let gate,bindings = learnedConflictBefore (fun goal ->
+            goal="frame" || goal="motor-mount" || goal.StartsWith "axle-") request
+        Assert.Equal("no-motion-clear-output-axle",gate.Code)
+        use details = JsonDocument.Parse gate.Diagnostics[1]
+        Assert.NotEqual<string>(request.Drive.Root,details.RootElement.GetProperty("body").GetString())
+        Assert.Equal<Set<string>>(set ["motor-layout";"axial-stack";"walking";"targets";"drive"],bindings |> List.map fst |> Set.ofList)
+
+    [<Fact>]
+    let ``drive aware chassis routing protects selected gears before final packaging`` () =
+        let request = fixture ()
+        let screened = Realization.screen request.Program 72 |> Result.defaultWith (Realization.json >> failwith)
+        let route,candidates =
+            WalkerConstructionTheory.motorDriveOptions request |> List.pick (fun route ->
+                match WalkerScaffold.driveCandidateOptionsProgressObserved None None route screened with
+                | Ok choices ->
+                    let candidates = choices |> BoundedCandidates.toList |> List.filter (fun source -> source<>route.Source)
+                    if candidates.IsEmpty then None else Some(route,candidates)
+                | Error _ -> None)
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        let excluded = route.ObsoletePartIds @ (route.Targets |> List.map (fun target -> target.Placement.Id)) |> Set.ofList
+        let stock (source: WalkerGenome) =
+            ((source.Bodies |> List.find (fun body -> body.Body=ground) |> _.Parts) @ source.Mounts)
+            |> List.filter (fun part -> not(excluded.Contains part.Id))
+        let gears = route.Drive.Gears |> List.map snd
+        for source in candidates do
+            Assert.True(WalkerMotionSpace.fitsFixed (stock source) gears)
 
     [<Fact>]
     let ``centered motor cannot bypass retained frame and walking stock`` () =
@@ -1023,6 +1027,9 @@ module WalkerPackagingTests =
     let ``shared theory opens actual stock and support decisions before external admission`` () =
         let request = fixture ()
         let initial = WalkerConstructionTheory.start request "test-oracle-and-library" 512 64
+        let expand = WalkerConstructionTheory.expansion request "test-oracle-and-library"
+        let foreignKnowledge = ConstructionSearch.knowledge {initial with Scope="different-oracle"}
+        Assert.Throws<System.ArgumentException>(fun () -> expand initial.Frontier.Head foreignKnowledge |> ignore) |> ignore
         let state,witness = WalkerConstructionTheory.advance request "test-oracle-and-library" initial
         Assert.True(witness.IsSome,$"{state.Status}; {state.Visited} states; {Realization.json(state.Rejections |> List.truncate 5)}")
         let proof = state.Pending.Value
@@ -1034,14 +1041,14 @@ module WalkerPackagingTests =
         Assert.Equal("oracle",(ConstructionSearch.openGoals proof).Head.Id)
         Assert.Contains(ConstructionSearch.openGoals proof,fun g -> g.Id="library-connectivity")
         let walking = proof.Steps |> List.find (fun s -> s.Goal="walking")
-        let drive = proof.Steps |> List.find (fun s -> s.Goal="drive")
+        let frameStep = proof.Steps |> List.find (fun s -> s.Goal="frame")
         let preserved = proof.Goals |> List.filter (fun g -> g.Kind="exact-joint-preservation")
         let expectedPivots = witness.Value.Realized.Genome.Connections |> List.filter (fun c -> List.contains c.Placement.Id walking.Parts)
         Assert.Equal<Set<string>>(expectedPivots |> List.map (fun c -> c.Placement.Id) |> Set.ofList,
                                   preserved |> List.map _.Subject |> Set.ofList)
         Assert.NotEmpty(preserved)
         for goal in preserved do
-            Assert.Contains(goal.Id,drive.Introduced)
+            Assert.Contains(goal.Id,frameStep.Introduced)
             Assert.True(goal.External)
             for producer in proof.Steps |> List.filter (fun s -> not s.Parts.IsEmpty) do
                 Assert.Contains(producer.Goal,goal.Requires)

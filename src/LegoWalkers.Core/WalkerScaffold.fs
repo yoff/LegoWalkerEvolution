@@ -47,15 +47,14 @@ module WalkerScaffold =
                         SupportCenterLdu=supportCenter;SupportHalfSpanLdu=supportHalfSpan
                         ScaffoldComponents=model.ScaffoldComponents |> Option.map (List.filter (fun c -> selected.ContainsKey (PartId.ofString c.Part)))})
 
-    let candidateOptionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =
+    let private candidateOptionsInSpace progress inspect (request: WalkerPackagingRequest) space acceptsDrive =
         let context = WalkerChassis.interfaces request
         let namespacePrefix,ground = context.Prefix,context.Ground
         let sourceGround,removed = context.SourceGround,context.Removed
         let interfaces,fixedParts,backbone = context.InterfacePins,context.FixedParts,context.Backbone
         let keptMounts = context.KeptMounts
         let attachments = context.Supports |> List.map (fun support -> support.Sockets |> List.map LDrawGeometry.rawPoint)
-        let walking = {request with Drive={request.Drive with Gears=[]}}
-        WalkerPackaging.motionSpace walking screened |> Result.map (fun space ->
+        let candidates () =
             let checkedParts = Dictionary<WalkerPlacement,bool>()
             let mutable examined,rejected,hits = 0,0,0
             let report (part: WalkerPlacement) =
@@ -69,7 +68,7 @@ module WalkerScaffold =
                     match checkedParts.TryGetValue part with
                     | true,accepted -> hits<-hits+1;accepted
                     | _ ->
-                        let accepted = WalkerMotionSpace.fits space ground [part]
+                        let accepted = WalkerMotionSpace.fits space ground [part] && acceptsDrive [part]
                         checkedParts.Add(part,accepted)
                         examined<-examined+1
                         if not accepted then rejected<-rejected+1
@@ -110,6 +109,7 @@ module WalkerScaffold =
                                     let accepts (beams,connectors) =
                                         (beams @ connectors) |> List.forall (fun p ->
                                             clear p && WalkerMotionSpace.fitsFixed [p] (fixedStock @ occupied))
+                                        && acceptsDrive (fixedStock @ List.ofSeq pins @ beams @ connectors)
                                     let route =
                                         RankedCandidates.create (fun socket ->
                                             anchors |> List.map (Vec3.distance socket) |> List.min)
@@ -147,13 +147,31 @@ module WalkerScaffold =
             let candidates = alternatives |> RankedCandidates.prefix (maximumAlternatives-1) (fun _ -> ())
                                           |> RankedCandidates.bound (maximumAlternatives-1) []
             let planned =
-                WalkerChassis.refinements progress inspect request space context
+                WalkerChassis.refinements progress inspect request space acceptsDrive context
                 |> Seq.choose _.Candidate |> Seq.truncate WalkerChassis.maximumCandidates |> Seq.map _.Source |> Seq.toList
             let fixedLayout = request.Targets |> List.forall (fun t -> t.ToleranceLdu=Vec3.zero)
             let rank source = (if (source=request.Source)=fixedLayout then 0 else 1),(if List.contains source planned then 0 else 1)
             RankedCandidates.merge rank
                 [RankedCandidates.create rank [planned];RankedCandidates.ofBounded candidates;RankedCandidates.create rank [[request.Source]]]
-            |> RankedCandidates.bound maximumAlternatives [request.Source])
+            |> RankedCandidates.bound maximumAlternatives [request.Source]
+        candidates ()
+
+    let candidateOptionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =
+        let walking = {request with Drive={request.Drive with Gears=[]}}
+        WalkerPackaging.motionSpace walking screened
+        |> Result.map (fun space -> candidateOptionsInSpace progress inspect request space (fun _ -> true))
+
+    let driveCandidateOptionsProgressObserved progress inspect request screened =
+        WalkerPackaging.plannedDriveSpace request screened
+        |> Result.map (fun (space,accepts) ->
+            candidateOptionsInSpace progress inspect request space accepts
+            |> BoundedCandidates.toList |> List.filter (fun source ->
+                let frame,removed = WalkerPackaging.scaffold {request with Source=source}
+                let stock = frame @ (source.Mounts |> List.filter (fun part -> not(removed.Contains part.Id)))
+                source=request.Source ||
+                (WalkerMotionSpace.fits space (request.Program.Bodies |> List.find _.Grounded |> _.Id) stock && accepts stock))
+            |> List.singleton |> RankedCandidates.create (fun _ -> ())
+            |> RankedCandidates.bound maximumAlternatives [])
 
     let optionsProgressObserved progress inspect request screened =
         candidateOptionsProgressObserved progress inspect request screened |> Result.map BoundedCandidates.toList

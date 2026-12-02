@@ -107,7 +107,7 @@ type WalkerSupportPlanning = {
 }
 
 module WalkerPackaging =
-    let version = "packaging-realization-v32"
+    let version = "packaging-realization-v33"
     let maximumAttempts = 2
     let maximumAnchorChoices = 64
     let private zAxis = Vec3.create 0 0 1
@@ -549,6 +549,30 @@ module WalkerPackaging =
         |}
     ]
 
+    let private axleStockPlacements (request: WalkerPackagingRequest) includeEndAlignments requirement =
+        let motor = request.Targets |> List.find (fun target -> target.Placement.Id=request.Source.MotorPart) |> _.Placement
+        let minimum,maximum = float requirement.Minimum,float requirement.Maximum
+        spanningAxleStock requirement |> List.collect (fun stock ->
+            let low,high = Catalog.shaftRange stock
+            let centers =
+                if requirement.Body=request.Drive.Root && motor.Rotation.Z.Z>0.0 then [maximum-high]
+                elif requirement.Body=request.Drive.Root then [minimum-low]
+                elif includeEndAlignments then [(minimum+maximum-low-high)/2.0;maximum-high;minimum-low] |> List.distinct
+                else [(minimum+maximum-low-high)/2.0]
+            centers |> List.map (fun center ->
+                {requirement.RequestedAxle with
+                    Id="pivot-"+requirement.Hinge.Id;Part=stock
+                    Position={requirement.RequestedAxle.Position with Z=center}}))
+
+    let private emptyAxleDomain requirement candidates conflicts =
+        let hits = candidates |> List.tryHead |> Option.map (fun axle ->
+            conflicts requirement.Body [axle]
+            |> List.truncate 4 |> List.map (fun (hit: WalkerMotionSpace.Conflict) ->
+                $"{hit.Part} / {hit.Obstacle} at input {hit.InputAngleRadians:G8} rad"))
+                              |> Option.defaultValue []
+        error (if candidates.IsEmpty then "unsupported-output-axle-span" else "no-motion-clear-output-axle")
+            (axleSpanDiagnostics requirement @ hits)
+
     let internal motionSpace (request: WalkerPackagingRequest) screened =
         let _,remove = scaffold request
         let genome =
@@ -561,6 +585,35 @@ module WalkerPackaging =
                            @ (request.Drive.Gears |> List.filter (fun (id,_) -> id=body.Id) |> List.map snd)})
                 Connections=request.Source.Connections |> List.filter (fun c -> not(remove.Contains c.Placement.Id))}
         WalkerMotionSpace.reserveWithGround request.GroundClearance screened genome
+
+    let internal plannedDriveSpace request screened =
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        let _,removed = scaffold request
+        motionSpace request screened |> Result.bind (fun space ->
+            axleWallRequirements request removed ground |> Result.bind (fun requirements ->
+                let hardware = request.Targets |> List.map _.Placement
+                let conflicts body parts =
+                    WalkerMotionSpace.fixedConflicts parts hardware @ WalkerMotionSpace.conflicts space body parts
+                let motor = hardware |> List.find (fun part -> part.Id=request.Source.MotorPart)
+                requirements |> List.fold (fun result requirement ->
+                    result |> Result.bind (fun domains ->
+                        let candidates = axleStockPlacements request true requirement
+                        let clear = candidates |> List.filter (fun axle ->
+                            WalkerMotionSpace.fitsFixed [axle] hardware && WalkerMotionSpace.fits space requirement.Body [axle])
+                        if requirement.Body=request.Drive.Root &&
+                           not(motorOutputAllows motor (float requirement.Minimum) (float requirement.Maximum)) then
+                            Error(error "motor-shaft-through-housing" ["Required bearing/load sockets extend past the supported motor output channel."])
+                        elif clear.IsEmpty then Error(emptyAxleDomain requirement candidates conflicts)
+                        else Ok(domains @ [clear]))) (Ok [])
+                |> Result.map (fun domains ->
+                    let accepts parts =
+                        WalkerMotionSpace.fitsFixed parts hardware &&
+                        domains |> List.forall (fun candidates ->
+                            candidates |> List.exists (fun axle ->
+                                let obstacles = parts |> List.filter (fun part ->
+                                    not(WalkerStructural.engaged axle part && WalkerConstruction.socketWallCovered axle part))
+                                WalkerMotionSpace.fitsFixed [axle] obstacles))
+                    space,accepts)))
 
     let bearingStackOptions (request: WalkerPackagingRequest) =
         let frame,removed = scaffold request
@@ -855,6 +908,18 @@ module WalkerPackaging =
                                             failure<-Some(error "unsupported-output-axle-span" (axleSpanDiagnostics requirement))
                                     requirements
                         let motor = request.Targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement
+                        let axleDomains = Dictionary<string,WalkerPlacement list>()
+                        for requirement in axleRequirements do
+                            if failure.IsNone then
+                                activeGoal <- "axle-"+requirement.Body
+                                activeRule <- "stock-axle-wall-coverage"
+                                let candidates = axleStockPlacements request choose.IsSome requirement
+                                let clear = candidates |> List.filter (fun axle -> fits requirement.Body [axle])
+                                if requirement.Body=request.Drive.Root &&
+                                   not(motorOutputAllows motor (float requirement.Minimum) (float requirement.Maximum)) then
+                                    failure<-Some(error "motor-shaft-through-housing" ["Required bearing/load sockets extend past the supported motor output channel."])
+                                elif clear.IsEmpty then failure<-Some(emptyAxleDomain requirement candidates conflicts)
+                                else axleDomains.Add(requirement.Body,clear)
                         activeGoal <- "motor-mount"
                         activeRule <- "select-stock-motor-mount-motif"
                         let motorOptions =
@@ -1043,26 +1108,12 @@ module WalkerPackaging =
                             let hinge,body = requirement.Hinge,requirement.Body
                             if pending.IsSome || failure.IsSome then ()
                             else
-                                let requestedAxle,gears = requirement.RequestedAxle,requirement.Gears
+                                let gears = requirement.Gears
                                 let gear = gears.Head
                                 let ownedParts,planes = requirement.OwnedParts,requirement.Planes
-                                let minimum,maximum = float requirement.Minimum,float requirement.Maximum
-                                let motorTarget = request.Targets |> List.find (fun t -> t.Placement.Id=request.Source.MotorPart) |> _.Placement
-                                if body=request.Drive.Root && not(motorOutputAllows motorTarget minimum maximum) then
-                                    failure<-Some(error "motor-shaft-through-housing" ["Required bearing/load sockets extend past the supported motor output channel."])
-                                let stocks = spanningAxleStock requirement
-                                let spanningAxles = stocks |> List.collect (fun part ->
-                                    let low,high = Catalog.shaftRange part
-                                    let centers =
-                                        if body=request.Drive.Root && motorTarget.Rotation.Z.Z>0.0 then [maximum-high]
-                                        elif body=request.Drive.Root then [minimum-low]
-                                        elif choose.IsNone then [(minimum+maximum-low-high)/2.0]
-                                        else [(minimum+maximum-low-high)/2.0;maximum-high;minimum-low] |> List.distinct
-                                    centers |> List.map (fun center ->
-                                        {requestedAxle with Id="pivot-"+hinge.Id;Part=part;Position={requestedAxle.Position with Z=center}}))
                                 activeGoal <- "axle-"+body
                                 activeRule <- "stock-axle-wall-coverage"
-                                let axleChoices = [spanningAxles |> List.filter (fun axle -> fits body [axle])] |> RankedCandidates.create (fun axle ->
+                                let axleChoices = [axleDomains[body]] |> RankedCandidates.create (fun axle ->
                                         let foreign =
                                             request.Source.Bodies |> List.filter (fun b -> b.Body<>body && b.Body<>ground)
                                             |> List.collect _.Parts |> List.filter (fun p -> not(remove.Contains p.Id))
@@ -1071,14 +1122,6 @@ module WalkerPackaging =
                                                          @ (request.Targets |> List.map _.Placement)
                                         let low,high = Catalog.shaftRange axle.Part
                                         foreign,contactCapacityDeficit axle structural planes.Length,high-low)
-                                if failure.IsNone && axleChoices.IsEmpty then
-                                    let conflicts =
-                                        spanningAxles |> List.tryHead |> Option.map (fun axle ->
-                                            conflicts body [axle]
-                                            |> List.truncate 4 |> List.map (fun c -> $"{c.Part} / {c.Obstacle} at input {c.InputAngleRadians:G8} rad"))
-                                        |> Option.defaultValue []
-                                    failure<-Some(error (if spanningAxles.IsEmpty then "unsupported-output-axle-span" else "no-motion-clear-output-axle")
-                                        (axleSpanDiagnostics requirement @ conflicts))
                                 if failure.IsNone then
                                     match select ("axle-"+body) "stock-axle-wall-coverage" [body]
                                                  (axleChoices |> RankedCandidates.collect (fun _ -> ()) (List.singleton >> List.singleton)) with

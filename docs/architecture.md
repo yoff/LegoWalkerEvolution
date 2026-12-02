@@ -30,6 +30,55 @@ fabrication from equations alone. It reconstructs transmission, payload mounting
 and support obligations using bounded catalog-based alternatives. Ground and
 motion-space reservations filter routes before exact admission.
 
+`WalkerChassis` now owns a bounded plan/refine stage alongside relocation. A
+plan requires a shared horizontal backbone and a support for every independent
+fixed walking-interface component. It replaces inherited rails with catalog
+stock, rather than translating their topology. Fixed pivot placements and moving
+bodies stay unchanged. Interface extraction, free-socket discovery and complete
+connector-wall checks are shared with the legacy scaffold path; passive hinge
+pins do not establish structural connectivity between fixed components.
+
+The initial family uses straight or diagonal stock supports, alternating-depth
+lap-spliced members and bounded axial stair-step supports for distant interface
+layers, with two real pins at each splice. Full stock lengths,
+overhangs, connector capacities, occupied shafts, inter-support collisions and
+the unchanged conservative gait/ground reservations constrain refinement.
+Support domains also reuse the packaging owner's bounded two-to-five-beam
+bent-route productions. Each retained socket can depart on either axial side,
+20 or 40 LDU away; socket, departure plane, bend orientation and stock route are
+selected together, rather than choosing an outward plane from mean foot depth.
+Departure pins are checked before route enumeration. Individual partial stock
+must clear the fixed frame, occupied connectors and the unchanged gait/ground
+reservation; completed routes must additionally pass full connector-wall,
+capacity and self-overlap checks. Selected drive axles also reserve their shaft
+lines against support connectors, even though final drive stock is refined
+downstream; their provisional stock envelopes do not freeze final axle lengths.
+The eight-choice support domain interleaves
+chain and bent families, reserving up to four slots for each when both are
+available, so neither family can fill the bound before the other is considered.
+Bent pools are traversed round-robin across bounded socket/plane/orientation
+choices using the existing packaging search limits; previous support assignments
+do not filter these cached domains.
+`ConstructionSearch` selects support alternatives jointly and backtracks with
+request/plan-scoped predicates when individually legal choices conflict. Empty
+bounded domains are recorded as finite-domain failures, not global impossibility.
+
+The bounds are eight row/depth plans, 128 states and 32 frontier entries per plan,
+eight support routes per interface, four stock segments per member and two
+planned frame candidates. Socket and anchor enumeration is also bounded.
+Successful planned candidates rank ahead of legacy relocations before the shared
+12-frame bound; the original source retains its reserved slot. Public refinement
+results retain the plan, search state and candidate proof for inspection.
+
+This is a fixed-walking-support/shared-spine planning slice, not unrestricted
+chassis synthesis. Retained walking-interface stock is not itself redesigned.
+Unrelated source mounting stock is retained for downstream checking, not silently
+deleted to manufacture a valid frame. Motor, drive-bearing and payload mounting remain downstream
+construction obligations. A complete friction-pin path is checked, but is not
+a strength or rigidity certificate: candidate proofs explicitly leave independent
+admission open. Exact complete-assembly reconstruction, rigidity/partition checks,
+static admission and subsequent dynamic qualification are unchanged.
+
 Scaffold relocation discovers every independent retained grounded pivot component,
 including interfaces without an inherited backbone mount. Each component needs
 a free round socket and a checked stock connection to the relocated backbone;

@@ -4,7 +4,7 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v39"
+    let version = "walker-construction-theory-v41"
     let familyStatesPerSlice = 16
     let familyKinds =
         ["motor-shaft-and-facing";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"

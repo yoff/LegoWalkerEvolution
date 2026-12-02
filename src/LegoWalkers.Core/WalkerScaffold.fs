@@ -5,31 +5,6 @@ open System.Collections.Generic
 module WalkerScaffold =
     let maximumAlternatives = 12
 
-    let private sockets (part: WalkerPlacement) =
-        (Catalog.get part.Part).Ports |> List.choose (fun port ->
-            let axis = Rotation.apply part.Rotation port.Axis
-            if port.Kind=RoundHole && abs axis.Z>0.999 then
-                Some(Vec3.add part.Position (Rotation.apply part.Rotation port.Position))
-            else None)
-
-    let private components (pins: WalkerPlacement list) (parts: WalkerPlacement list) =
-        let rec collect connected remaining =
-            let neighbors,rest = remaining |> List.partition (fun part ->
-                pins |> List.exists (fun pin ->
-                    WalkerStructural.engaged pin part
-                    && connected |> List.exists (WalkerStructural.engaged pin)))
-            if neighbors.IsEmpty then connected,rest
-            else collect (connected @ neighbors) rest
-        let rec partition remaining = [
-            match remaining with
-            | [] -> ()
-            | part::rest ->
-                let connected,rest = collect [part] rest
-                yield connected
-                yield! partition rest
-        ]
-        partition parts
-
     let balanceForSource (request: WalkerPackagingRequest) (source: WalkerGenome) =
         request.Balance |> Option.map (fun model ->
             let original = (request.Source.Bodies |> List.collect _.Parts) @ request.Source.Mounts
@@ -64,44 +39,12 @@ module WalkerScaffold =
                         ScaffoldComponents=model.ScaffoldComponents |> Option.map (List.filter (fun c -> selected.ContainsKey (PartId.ofString c.Part)))})
 
     let candidateOptionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =
-        let ids =
-            (request.Source.Bodies |> List.collect _.Parts) @ request.Source.Mounts
-            @ (request.Source.Connections |> List.map _.Placement) |> List.map _.Id
-        let namespacePrefix =
-            Seq.initInfinite (fun index -> if index=0 then "scaffold-link" else $"scaffold-link-{index}")
-            |> Seq.find (fun prefix -> ids |> List.forall (fun id -> not(id.StartsWith(prefix+"-"))))
-        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
-        let frame,removed = WalkerPackaging.scaffold request
-        let sourceGround = request.Source.Bodies |> List.find (fun b -> b.Body=ground)
-        let retainedMounts = request.Source.Mounts |> List.filter (fun p -> not(removed.Contains p.Id))
-        let driven = request.Program.Motor.Body::(request.Program.Transmissions |> List.collect (fun t -> [t.Input;t.Output])) |> Set.ofList
-        let retainedJoint id =
-            request.Program.Hinges |> List.exists (fun h ->
-                h.Id=id && ((h.A.Body=ground && not(driven.Contains h.B.Body))
-                            || (h.B.Body=ground && not(driven.Contains h.A.Body))))
-        let interfaces =
-            request.Source.Connections |> List.filter (fun c ->
-                not(removed.Contains c.Placement.Id) && List.exists retainedJoint c.Hinges)
-            |> List.map _.Placement
-        let fixedParts,backbone = frame |> List.partition (fun p -> interfaces |> List.exists (fun pin -> WalkerStructural.engaged pin p))
-        let oldAttachments = retainedMounts |> List.filter (fun pin ->
-            fixedParts |> List.exists (WalkerStructural.engaged pin)
-            && backbone |> List.exists (WalkerStructural.engaged pin))
-        let oldAttachmentIds = oldAttachments |> List.map _.Id |> Set.ofList
-        let keptMounts = retainedMounts |> List.filter (fun pin -> not(oldAttachmentIds.Contains pin.Id))
-        let attachments =
-            components (keptMounts @ interfaces) fixedParts |> List.map (fun parts ->
-                let available =
-                    parts |> List.collect (fun part ->
-                        sockets part |> List.filter (fun point ->
-                            interfaces @ keptMounts |> List.forall (fun pin ->
-                                WalkerStructural.engagedPorts pin part |> List.forall (fun (_,occupied) ->
-                                    Vec3.distance point occupied>1e-6))))
-                    |> List.distinct
-                let previous = parts |> List.collect (fun part ->
-                    oldAttachments |> List.collect (fun pin ->
-                        WalkerStructural.engagedPorts pin part |> List.map snd)) |> Set.ofList
-                available |> List.sortBy (fun socket -> not(previous.Contains socket)))
+        let context = WalkerChassis.interfaces request
+        let namespacePrefix,ground = context.Prefix,context.Ground
+        let sourceGround,removed = context.SourceGround,context.Removed
+        let interfaces,fixedParts,backbone = context.InterfacePins,context.FixedParts,context.Backbone
+        let keptMounts = context.KeptMounts
+        let attachments = context.Supports |> List.map (fun support -> support.Sockets |> List.map LDrawGeometry.rawPoint)
         let walking = {request with Drive={request.Drive with Gears=[]}}
         WalkerPackaging.motionSpace walking screened |> Result.map (fun space ->
             let checkedParts = Dictionary<WalkerPlacement,bool>()
@@ -124,16 +67,7 @@ module WalkerScaffold =
                         accepted
                 report part
                 accepted
-            let covered structural (pin: WalkerPlacement) =
-                let engaged = structural |> List.filter (WalkerStructural.engaged pin)
-                let low,high = Catalog.shaftRange pin.Part
-                engaged.Length=2
-                && WalkerPackaging.contactCapacityDeficit pin structural 0=0
-                && engaged |> List.forall (fun part ->
-                    WalkerStructural.engagedPorts pin part |> List.forall (fun (_,point) ->
-                        let along = Vec3.dot (Vec3.subtract point pin.Position) pin.Rotation.X
-                        let wall = Catalog.socketHalfThickness part.Part
-                        along-wall>=low-1e-6 && along+wall<=high+1e-6))
+            let covered = WalkerChassis.covered
             let reserved = WalkerMotionSpace.envelopes space
             let topShifts =
                 if reserved.IsEmpty || backbone.IsEmpty then []
@@ -156,7 +90,7 @@ module WalkerScaffold =
                                              if backbone |> List.exists (WalkerStructural.engaged p) then
                                                  {p with Position=Vec3.add p.Position delta}
                                              else p)
-                            let anchors = moved |> List.collect sockets |> List.distinct
+                            let anchors = moved |> List.collect WalkerChassis.sockets |> List.distinct
                             let parts,pins = ResizeArray<WalkerPlacement>(),ResizeArray<WalkerPlacement>()
                             let mutable possible = (moved @ fixedParts @ mounts) |> List.forall clear
                             for index,socketChoices in List.indexed attachments do
@@ -203,10 +137,13 @@ module WalkerScaffold =
             }
             let candidates = alternatives |> RankedCandidates.prefix (maximumAlternatives-1) (fun _ -> ())
                                           |> RankedCandidates.bound (maximumAlternatives-1) []
+            let planned =
+                WalkerChassis.refinements progress inspect request space context
+                |> Seq.choose _.Candidate |> Seq.truncate WalkerChassis.maximumCandidates |> Seq.map _.Source |> Seq.toList
             let fixedLayout = request.Targets |> List.forall (fun t -> t.ToleranceLdu=Vec3.zero)
-            let rank source = if (source=request.Source)=fixedLayout then 0 else 1
+            let rank source = (if (source=request.Source)=fixedLayout then 0 else 1),(if List.contains source planned then 0 else 1)
             RankedCandidates.merge rank
-                [RankedCandidates.ofBounded candidates;RankedCandidates.create rank [[request.Source]]]
+                [RankedCandidates.create rank [planned];RankedCandidates.ofBounded candidates;RankedCandidates.create rank [[request.Source]]]
             |> RankedCandidates.bound maximumAlternatives [request.Source])
 
     let optionsProgressObserved progress inspect request screened =

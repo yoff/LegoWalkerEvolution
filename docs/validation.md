@@ -12,7 +12,7 @@ seed passes. No powered trials were authorized for repository preparation.
 - The offline proof adapter compiles against the current types, and the symbolic
   Trudge construction example passes without running a dynamic trial.
 - An earlier complete F# run passed **231 tests**. Current construction validation
-  covers **279 passing tests outside `WalkerEvolutionTests`**; the three
+  covers **282 passing tests outside `WalkerEvolutionTests`**; the three
   reproduced baseline SVG failures and unverified remainder are detailed below.
 - The earlier focused Python seed, carry-forward, repair, native discovery, screening,
   parallel accounting, upgrade and Workbench suite passes:
@@ -24,6 +24,33 @@ seed passes. No powered trials were authorized for repository preparation.
 - Project-generated models and seeds contain no bundled LDraw part meshes.
 
 ### Current-builder construction lessons
+
+Chassis-planning v1 (construction theory v40) adds a separately checked stock
+backbone/support family. All seven focused scaffold cases pass, including genuine
+replacement of inherited rails with lap-spliced stock, complete connector-wall
+engagement, unchanged pivots/feet, retention of unrelated mounting stock, absence of incomplete frames when either
+interface lacks a socket, and global backtracking after independently legal
+supports conflict. A widened-depth fixture exercises multi-segment axial supports
+beyond a single pin's reach. Candidate proofs retain an open independent-admission goal;
+these tests do not certify a complete robot's rigidity or walking fitness.
+The targeted Python construction/discovery/preparation consumer run passes
+**171 tests, with one skipped and three deselected**. The conservative reservation
+model remains v4. Frozen compiler capture already enumerates all Core F# sources;
+the new module is included without adding a separate source-list owner.
+
+Chassis-planning v2 (construction theory v41) reuses the bounded packaging
+bent-route grammar inside the joint support domains. The native four-leg Jansen
+regression now produces complete four-interface frame alternatives, with the
+previously blocked second interface using an inward departure and non-collinear
+stock beams. The test checks the unchanged gait/ground reservation, self/retained
+stock overlap, socket-wall reach, connector capacity and occupied shafts, as well
+as unchanged pivots/feet, bounded domains and an open independent-admission goal.
+Global backtracking is now exercised on Jansen rather than the former four-bar
+fixture, whose first support combination becomes conflict-free after drive-shaft
+resource filtering. A previously observed bent support pin/drive-axle conflict is
+filtered during refinement; the existing complete packaging witness regressions
+remain mandatory. The new family does not bypass the global support-compatibility
+check.
 
 The covering F# run includes collar seating on real coaxial frame walls, unchanged
 shaft-phase clearance without hiding actual penetration, rejection beyond catalog
@@ -62,6 +89,41 @@ An isolated replay of archived Jansen Birth 3 used the same 512-state budget,
 
 These are offline construction results, not proof that Jansen is unbuildable.
 No live campaign was prepared/restarted and no dynamic trials were run.
+
+The v40 chassis-family replay retains the same Jansen rejection: 61 outer states,
+30 `retained-interface-stock-overlap` rejections/local clauses, no pruned states,
+no export and zero dynamic trials, in approximately 428 seconds. Inner chassis
+refinement has its own separately documented bounds; outer state counts do not
+include its visits. A direct diagnostic of the original motor layout with outward
+collar seating exhausts six row/depth plans on empty bounded support domains:
+four fail at the second interface and two at the first. This does not establish
+that other topologies or stock refinements are impossible.
+
+The v41 replay uses the same archived parent and 512-state budget with bent
+supports and protected drive-shaft resources. Five of the eight visited layout
+frame domains now contain two planned frames plus the inherited source; three
+contain only the source. Search advances beyond frame construction into target,
+drive, motor-mount and axle obligations, then reaches the state bound after about
+378 seconds, without an export or dynamic trial. It does not exhaust all layouts.
+The recorded rejections are:
+
+- 9 retained-interface stock overlaps;
+- 66 hardware/reserved-motion conflicts after drive stock is selected;
+- 64 empty motion-clear motor-mount domains;
+- 261 unsupported output-axle spans (one recorded requirement is 410 LDU);
+- 54 output-axle domains with no motion-clear stock choice.
+
+These are repeated search outcomes, not counts of independent mechanical causes.
+This closes the demonstrated missing inward/bent frame connection, not complete
+robot admission. Final covering runs pass **282 F# tests outside
+`WalkerEvolutionTests`** and **171 Python consumer tests**, with one Python skip
+and three deselections; the CLI builds without warnings or errors.
+
+Independent admission of a complete robot using a newly planned chassis remains
+open. Controlled full-assembly probes reject fixed payload placements or the
+four-bar source's prescribed non-foot ground clearance; no gate was relaxed to
+publish a success. The planner tests establish checked frame alternatives and
+global refinement, not a fully admitted replacement robot.
 
 ### Archive ownership and filesystem recovery
 

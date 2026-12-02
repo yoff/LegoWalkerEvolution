@@ -55,7 +55,7 @@ module WalkerConnectionGrammar =
         && Vec3.distance a.Rotation.Y b.Rotation.Y < 1e-6
         && Vec3.distance a.Rotation.Z b.Rotation.Z < 1e-6
 
-    let private pinVariants program (baseline: WalkerGenome) (g: WalkerGenome) (pivot: WalkerPivotChoice) =
+    let internal pinVariants program (baseline: WalkerGenome) (g: WalkerGenome) (pivot: WalkerPivotChoice) =
         let required =
             baseline.Bodies |> List.collect _.Parts
             |> List.filter (WalkerStructural.engaged pivot.Placement)

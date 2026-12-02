@@ -12,7 +12,7 @@ seed passes. No powered trials were authorized for repository preparation.
 - The offline proof adapter compiles against the current types, and the symbolic
   Trudge construction example passes without running a dynamic trial.
 - An earlier complete F# run passed **231 tests**. Current construction validation
-  covers **283 passing tests outside `WalkerEvolutionTests`**; the three
+  covers **284 passing tests outside `WalkerEvolutionTests`**; the three
   reproduced baseline SVG failures and unverified remainder are detailed below.
 - The earlier focused Python seed, carry-forward, repair, native discovery, screening,
   parallel accounting, upgrade and Workbench suite passes:
@@ -149,6 +149,47 @@ This is feasibility/search improvement, not a new physical bearing layout.
 Axle clearance remains the largest recorded downstream rejection category;
 bounded exhaustion does not establish that other stock or bearing topologies
 are impossible.
+
+Construction theory v43 adds bounded joint leg/crank layers, stance widths and
+compact drive-stack choices before chassis planning. A native Jansen regression
+checks that stock axle placement rejected by the original sampled gait clears
+at least one new stack, while retaining the planar motion, bounded stock shifts
+and complete original pin/socket-wall engagement. This demonstrates local axle
+clearance, not complete robot admission. Source-movement estimates also account
+for measured pivot masses and changed transverse foot support.
+
+The covering runs pass **284 F# tests outside `WalkerEvolutionTests`** and
+**171 Python consumer tests**, with one Python skip and three deselections;
+the CLI builds without warnings or errors. Optional stack alternatives initially
+starved four existing complete-construction regressions within 512 states.
+Prioritizing the inherited request restores those witnesses without reducing
+the twelve stack alternatives, increasing the search budget or relaxing gates.
+These end-to-end checks remain intact. Shared conflict traversal replaces brittle
+stage counts; a pure stance-width case replaces duplicate geometric planning,
+and an arithmetic-only catalog-span test has been removed. The independent
+sampled-clearance, complete socket-wall and producer-authority contracts remain
+separately asserted.
+
+The final isolated v43 Jansen replay reaches the same 512-state bound in about
+513 seconds, with no export or dynamic trial. Seven motor-layout contexts open
+twelve stack choices each. Fifteen frame domains are visited: seven inherited
+stacks and eight alternative-stack contexts. Two of the twelve visited drive
+domains use an alternative stack, and that stack reaches motor-mount and axle
+refinement. The recorded rejection outcomes are:
+
+- 29 retained-interface stock overlaps;
+- 125 hardware/reserved-motion conflicts;
+- 10 empty motion-clear motor-mount domains;
+- 56 unsupported output-axle spans;
+- 215 output-axle domains with no motion-clear stock choice.
+
+All 85 learned clauses retain local-predicate authority, and every span clause
+includes the axial-stack binding. No states are counted as clause-pruned.
+Compared with v42, the same outer budget now explores more stack/frame contexts
+but fewer drive contexts (12 rather than 16); lower rejection totals are not
+proof of better overall search or mechanical feasibility. The replay verifies
+that new stacks participate in actual construction, not that any complete Jansen
+has been admitted. The live campaign remains unchanged.
 
 Independent admission of a complete robot using a newly planned chassis remains
 open. Controlled full-assembly probes reject fixed payload placements or the

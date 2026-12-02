@@ -149,8 +149,8 @@ def test_balance_model_uses_whole_robot_mass_and_support_bounds():
     with_collars = motion_carry._balance_model(
         collar_layout, scaffold_parts=["ground-collar", "mount-collar", "ground-collar", "motor"], source=source)
     assert {part["part"] for part in with_collars["scaffoldComponents"]} == {
-        "ground-collar", "rotating-collar", "mount-collar"}
-    assert len(with_collars["scaffoldComponents"]) == 3
+        "ground-collar", "rotating-collar", "mount-collar", "rotating-beam"}
+    assert len(with_collars["scaffoldComponents"]) == 4
     rotating, = [part for part in with_collars["scaffoldComponents"] if part["part"] == "rotating-collar"]
     assert rotating["massKg"] == .001 and rotating["centerLdu"] == {"x": 20, "y": 40, "z": 60}
     assert with_collars["components"] == model["components"] and with_collars["totalMassKg"] == model["totalMassKg"]
@@ -166,7 +166,8 @@ def test_balance_estimate_is_passed_into_each_constructor_alternative(tmp_path, 
               "sweptFootHullXZLdu": [[0, -100], [400, 200]],
               "components": [{"partInstance": p, "massKg": m, "centerLdu": [0, 0, 0]}
                              for p, m in [("motor", .06), ("payload-battery", .2), ("payload-receiver", .025)]]}
-    layout["partMasses"] = [{"partInstance": "beam-a", "massKg": .01, "centerLdu": [0, 0, 0]}]
+    layout["partMasses"] = [{"partInstance": part, "massKg": .01, "centerLdu": [0, 0, 0]}
+                            for part in ("beam-a", "beam-b", "pivot-hinge")]
     monkeypatch.setattr(motion_carry, "_centering", lambda *args: (
         {"payload-battery": {"x": 200, "y": -120, "z": 40}}, layout))
     models = []
@@ -180,7 +181,8 @@ def test_balance_estimate_is_passed_into_each_constructor_alternative(tmp_path, 
         native_episode.stage_native(archive, source)
         motion_carry.ensure_pending(archive, pending(archive), Proposals(), tmp_path)
         assert len(models) == 4
-        assert all(model == motion_carry._balance_model(layout, scaffold_parts=["beam-a"]) for model in models)
+        assert all(model == motion_carry._balance_model(
+            layout, scaffold_parts=["beam-a", "beam-b", "pivot-hinge"]) for model in models)
         assert archive.counts() == {}
     finally:
         archive.db.close()

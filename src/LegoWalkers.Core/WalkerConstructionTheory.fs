@@ -4,10 +4,10 @@ open System
 open System.Collections.Generic
 
 module WalkerConstructionTheory =
-    let version = "walker-construction-theory-v42"
+    let version = "walker-construction-theory-v43"
     let familyStatesPerSlice = 16
     let familyKinds =
-        ["motor-shaft-and-facing";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"
+        ["motor-shaft-and-facing";"joint-axial-stack";"socket-preserving-scaffold";"link-and-connector-realization";"component-placement"
          "required-drive-geometry";"motor-mount-motif"]
 
     type private Alternative<'a> = {
@@ -171,7 +171,8 @@ module WalkerConstructionTheory =
     let private goals (request: WalkerPackagingRequest) =
         let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
         [goal "motor-layout" "motor-shaft-and-facing" "same signed-rate shafts and axial facing" [] false
-         goal "frame" "socket-preserving-scaffold" ground ["motor-layout"] false
+         goal "axial-stack" "joint-axial-stack" "leg layers, crank layers and drive stack" ["motor-layout"] false
+         goal "frame" "socket-preserving-scaffold" ground ["motor-layout";"axial-stack"] false
          goal "walking" "link-and-connector-realization" "retained walking mechanism" ["frame"] false
          goal "targets" "component-placement" "battery,receiver,motor" ["frame";"walking"] false
          goal "drive" "required-drive-geometry" request.Drive.Root ["walking";"targets"] false]
@@ -690,7 +691,7 @@ module WalkerConstructionTheory =
                                  Diagnostics=["Checked conservative sampled stock envelopes, not a mesh collision proof."
                                               Realization.json (WalkerMotionSpace.version,hits)]}
                             let bindings = proof.Steps |> List.filter (fun step ->
-                                List.contains step.Goal ["motor-layout";"frame";"walking"])
+                                List.contains step.Goal ["motor-layout";"axial-stack";"frame";"walking"])
                                            |> List.map (fun step -> step.Goal,step.Choice)
                             Error(BlockedBy(gate,bindings)))
                     |> Result.bind (fun source ->
@@ -736,7 +737,7 @@ module WalkerConstructionTheory =
                                 source,route)))
                     |> Result.bind (fun (source,route) ->
                         let mutable unresolved = None
-                        let mutable replayed = Set.ofList ["motor-layout";"frame";"walking";"targets";"drive"]
+                        let mutable replayed = Set.ofList ["motor-layout";"axial-stack";"frame";"walking";"targets";"drive"]
                         let mutable preferred: Map<GoalId,ChoiceId> = Map.empty
                         let mutable activeProblem = None
                         let mutable motorAdvice = false
@@ -857,7 +858,7 @@ module WalkerConstructionTheory =
                             Error(BlockedBy(gate,bindings))
                         | None,Error gate when gate.Code="unsupported-output-axle-span" ->
                             let bindings = physicalSteps |> List.filter (fun step ->
-                                List.contains step.Goal ["motor-layout";"frame";"walking";"targets";"drive"])
+                                List.contains step.Goal ["motor-layout";"axial-stack";"frame";"walking";"targets";"drive"])
                                            |> List.map (fun step -> step.Goal,step.Choice)
                             Error(BlockedBy(gate,bindings))
                         | None,Error gate when gate.Code="bounded-support-domain-empty" ->
@@ -988,6 +989,7 @@ module WalkerConstructionTheory =
         let expectedScope = scope request oracleScope
         let rootGoals = goals request
         let layoutGoal = rootGoals |> List.find (fun goal -> goal.Id="motor-layout")
+        let stackGoal = rootGoals |> List.find (fun goal -> goal.Id="axial-stack")
         let alternatives =
             lazy (motorLayoutOptionsProgressObserved progress request
                   |> RankedCandidates.collect (fun _ -> ()) (fun layout ->
@@ -996,6 +998,7 @@ module WalkerConstructionTheory =
                   |> RankedCandidates.mapi (fun index layout ->
                       {Key=identity layout;Parts=[];Bodies=[];Cost=float index
                        Value=layout;Introduces=[];Bonds=[]}))
+        let stacks = Dictionary<string,Alternative<WalkerPackagingRequest> list>()
         let expansions = Dictionary<string,ConstructionProof -> ConstructionKnowledge -> ConstructionExpansion<WalkerPackagingConstruction>>()
         fun (proof: ConstructionProof) (knowledge: ConstructionKnowledge) ->
             if proof.Scope<>expectedScope then invalidArg "checkpoint" "Construction request/oracle scope changed."
@@ -1003,15 +1006,33 @@ module WalkerConstructionTheory =
             match resolve proof layoutGoal "same-signed-rate-motor-shaft-and-facing" alternatives.Value with
             | Error branch -> branch
             | Ok layout ->
-                let key = identity layout
-                let expand =
-                    match expansions.TryGetValue key with
-                    | true,expand -> expand
+                let layoutKey = identity layout
+                let choices =
+                    match stacks.TryGetValue layoutKey with
+                    | true,choices -> choices
                     | _ ->
-                        let expand = expansionForLayout planner progress inspect expectedScope rootGoals layout
-                        expansions.Add(key,expand)
-                        expand
-                expand proof knowledge
+                        progress |> Option.iter (fun emit ->
+                            emit {Phase="planning";Goal="axial-stack";Rule="joint-leg-crank-and-drive-stack"
+                                  Checked=0;Rejected=0;CacheHits=0;Current="Refining catalog pivot stacks before reserving walking motion."})
+                        let screened = Realization.screen layout.Program 72 |> Result.defaultWith (Realization.json >> invalidArg "program")
+                        let planned = WalkerAxialStack.plan layout screened
+                        let choices = planned.Choices |> BoundedCandidates.mapi (fun index choice ->
+                            let choice = {choice with Balance=WalkerScaffold.balanceForSource layout choice.Source}
+                            {Key=identity choice;Parts=[];Bodies=[];Cost=float index;Value=choice;Introduces=[];Bonds=[]})
+                        stacks.Add(layoutKey,choices)
+                        choices
+                match resolve proof stackGoal "joint-leg-crank-and-drive-stack" choices with
+                | Error branch -> branch
+                | Ok stacked ->
+                    let key = identity stacked
+                    let expand =
+                        match expansions.TryGetValue key with
+                        | true,expand -> expand
+                        | _ ->
+                            let expand = expansionForLayout planner progress inspect expectedScope rootGoals stacked
+                            expansions.Add(key,expand)
+                            expand
+                    expand proof knowledge
 
     let expansionPlannedObserved planner inspect request oracleScope =
         expansionProgressObserved None planner inspect request oracleScope

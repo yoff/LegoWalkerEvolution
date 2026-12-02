@@ -8,8 +8,10 @@ module WalkerScaffold =
     let balanceForSource (request: WalkerPackagingRequest) (source: WalkerGenome) =
         request.Balance |> Option.map (fun model ->
             let original = (request.Source.Bodies |> List.collect _.Parts) @ request.Source.Mounts
+                           @ (request.Source.Connections |> List.map _.Placement)
                            |> List.map (fun p -> PartId.ofString p.Id,p) |> Map.ofList
             let selected = (source.Bodies |> List.collect _.Parts) @ source.Mounts
+                           @ (source.Connections |> List.map _.Placement)
                            |> List.map (fun p -> PartId.ofString p.Id,p) |> Map.ofList
             let point raw : Point3<InstanceSpace> = LDrawGeometry.point raw
             let mass,momentX,momentY,momentZ =
@@ -34,8 +36,15 @@ module WalkerScaffold =
                         my+measured.MassKg*Displacement3.y delta,mz+measured.MassKg*Displacement3.z delta)
                     (model.TotalMassKg,model.TotalMassKg*Point3.x (point model.CenterOfMassLdu),
                      model.TotalMassKg*Point3.y (point model.CenterOfMassLdu),model.TotalMassKg*Point3.z (point model.CenterOfMassLdu))
+            let supportCenter,supportHalfSpan =
+                if source.Feet=request.Source.Feet then model.SupportCenterLdu,model.SupportHalfSpanLdu else
+                let depths = source.Feet |> List.collect WalkerFootChoice.contacts |> List.map _.Depth
+                let low,high = List.min depths,List.max depths
+                if high-low<=1e-6 then invalidArg "source" "An axial stack must retain nondegenerate stance width."
+                {model.SupportCenterLdu with Z=(low+high)/2.0},{model.SupportHalfSpanLdu with Z=(high-low)/2.0}
             {model with TotalMassKg=mass
                         CenterOfMassLdu=Point3.create ((1.0/mass)*momentX) ((1.0/mass)*momentY) ((1.0/mass)*momentZ) |> LDrawGeometry.rawPoint
+                        SupportCenterLdu=supportCenter;SupportHalfSpanLdu=supportHalfSpan
                         ScaffoldComponents=model.ScaffoldComponents |> Option.map (List.filter (fun c -> selected.ContainsKey (PartId.ofString c.Part)))})
 
     let candidateOptionsProgressObserved progress inspect (request: WalkerPackagingRequest) screened =

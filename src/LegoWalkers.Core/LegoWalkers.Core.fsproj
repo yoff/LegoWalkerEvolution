@@ -35,6 +35,7 @@
     <Compile Include="ConstructionSearch.fs" />
     <Compile Include="ConstructionConstraints.fs" />
     <Compile Include="WalkerPackaging.fs" />
+    <Compile Include="WalkerAxialStack.fs" />
     <Compile Include="WalkerChassis.fs" />
     <Compile Include="WalkerScaffold.fs" />
     <Compile Include="WalkerConstructionTheory.fs" />

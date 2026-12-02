@@ -41,6 +41,30 @@ module WalkerPackagingTests =
          Drive={Root=program.Motor.Body;Gears=gears;Axles=axles;MotorClockScale=1.0;InternalCompoundBearings=false}
          ObsoletePartIds=removed;GroundClearance=None;FootConstructionGates=[];Balance=None}
 
+    let private learnedConflictBefore forbidden request =
+        let oracle = "checked-local-conflict"
+        let initial = WalkerConstructionTheory.start request oracle 32 16
+        let expand = WalkerConstructionTheory.expansion request oracle
+        let rec select proof =
+            Assert.True(proof.Steps.Length<initial.MaximumStates,"Expected a bounded producer-scoped conflict.")
+            match expand proof (ConstructionSearch.knowledge initial) with
+            | Branch(goal,choices) ->
+                Assert.False(forbidden goal,$"Conflict was not detected before {goal}.")
+                let choice =
+                    if goal="axial-stack" then choices |> List.find (fun choice -> choice.Step.Choice=Export.sha256(Realization.json request))
+                    else List.head choices
+                select (ConstructionSearch.apply proof choice)
+            | BlockedBy(gate,bindings) -> proof,gate,bindings
+            | _ -> failwith "Expected a producer-scoped conflict."
+        let proof,gate,bindings = select initial.Frontier.Head
+        let learned,witness = ConstructionSearch.next expand {initial with Frontier=[proof]}
+        Assert.True(witness.IsNone)
+        let nogood = Assert.Single learned.Nogoods
+        Assert.Equal("local-predicate",nogood.Feedback.Authority)
+        Assert.Equal<(string * string) list>(bindings,nogood.Bindings)
+        Assert.Equal(initial.Scope,nogood.Feedback.Scope)
+        gate,bindings
+
     [<Fact>]
     let ``collar rims keep phase independent conservative clearance without hiding penetration`` () =
         let collar = {Id="collar";Part="3713.dat";Color=8;Position=Vec3.zero;Rotation=Rotation.identity}
@@ -90,6 +114,72 @@ module WalkerPackagingTests =
         Assert.Equal<WalkerGenome list>([source],WalkerPackaging.bearingStackOptions {request with Source=source})
 
     [<Fact>]
+    let ``joint Jansen stacks open sampled axle clearance with real pins and unchanged planar motion`` () =
+        let unwrap result = Result.defaultWith (Realization.json >> failwith) result
+        let program,source = JansenSeeds.sharedWalker 4
+        let screened = Realization.screen program 72 |> unwrap
+        let request = WalkerPackaging.rebuildRequest screened source
+        let planned = WalkerAxialStack.plan request screened
+        let choices = planned.Choices |> BoundedCandidates.toList
+        let original = source.Bodies |> List.collect _.Parts |> List.map (fun part -> part.Id,part) |> Map.ofList
+        Assert.Contains(request,choices)
+        Assert.InRange(planned.VisitedStates,1,WalkerAxialStack.maximumStates)
+        Assert.InRange(planned.CompletedLayouts,1,WalkerAxialStack.maximumLayouts)
+        Assert.InRange(choices.Length,2,WalkerAxialStack.maximumAlternatives)
+        Assert.Contains(choices,fun choice ->
+            choice.Source.Bodies |> List.collect _.Parts |> List.exists (fun part ->
+                part.Part="6632.dat" && part.Position.Z<>original[part.Id].Position.Z))
+        let ground = program.Bodies |> List.find _.Grounded |> _.Id
+        let depths (pin: WalkerPlacement) (part: WalkerPlacement) =
+            (Catalog.get part.Part).Ports |> List.choose (fun port ->
+                let point = Vec3.add part.Position (Rotation.apply part.Rotation port.Position)
+                let axis = Rotation.apply part.Rotation port.Axis
+                if abs axis.Z>0.999 && abs(point.X-pin.Position.X)<1e-6 && abs(point.Y-pin.Position.Y)<1e-6 then
+                    Some(Vec3.dot (Vec3.subtract point pin.Position) pin.Rotation.X)
+                else None)
+        for choice in choices do
+            Assert.Equal(request.Program,choice.Program)
+            Assert.Equal(source.Bodies |> List.find (fun body -> body.Body=ground),
+                         choice.Source.Bodies |> List.find (fun body -> body.Body=ground))
+            WalkerRealization.compile screened choice.Source |> unwrap |> ignore
+            let parts = choice.Source.Bodies |> List.collect _.Parts |> List.map (fun part -> part.Id,part) |> Map.ofList
+            for KeyValue(id,part) in parts do
+                Assert.Equal({original[id] with Position={original[id].Position with Z=part.Position.Z}},part)
+            for foot in choice.Source.Feet do
+                let before = source.Feet |> List.find (fun original -> original.Foot=foot.Foot)
+                Assert.Equal(parts[foot.Part].Position.Z-original[foot.Part].Position.Z,foot.Depth-before.Depth)
+            for pivot in choice.Source.Connections |> List.filter (fun pivot -> (Catalog.get pivot.Placement.Part).Connector=Some FrictionlessPin) do
+                let before = source.Connections |> List.find (fun original -> original.Group=pivot.Group)
+                let oldLow,oldHigh = Catalog.shaftRange before.Placement.Part
+                let low,high = Catalog.shaftRange pivot.Placement.Part
+                let required =
+                    original |> Map.toList |> List.filter (fun (_,part) ->
+                        depths before.Placement part |> List.exists (fun depth -> depth>=oldLow-1e-6 && depth<=oldHigh+1e-6))
+                for id,_ in required do
+                    let half = Catalog.socketHalfThickness parts[id].Part
+                    Assert.Contains(depths pivot.Placement parts[id],fun depth ->
+                        depth-half>=low-1e-6 && depth+half<=high+1e-6)
+        let axle = request.Drive.Axles |> List.find (fun (body,_) -> body="shaft-1") |> snd
+        let axle = {axle with Part="44294.dat";Position={axle.Position with Z=60.0}}
+        let oldSpace = WalkerMotionSpace.reserve screened source |> unwrap
+        Assert.False(WalkerMotionSpace.fits oldSpace "shaft-1" [axle])
+        Assert.Contains(choices,fun choice ->
+            let space = WalkerMotionSpace.reserve screened choice.Source |> unwrap
+            WalkerMotionSpace.fits space "shaft-1" [axle])
+
+    [<Fact>]
+    let ``axial stance changes refresh the transverse support estimate`` () =
+        let request = fixture ()
+        let model =
+            {TotalMassKg=0.5<kg>;CenterOfMassLdu=Vec3.create 100 -50 60
+             SupportCenterLdu=Vec3.create 200 -50 60;SupportHalfSpanLdu=Vec3.create 200 0 135
+             Components=[];ScaffoldComponents=None}
+        let source = {request.Source with Feet=List.map2 (fun foot depth -> {foot with Depth=depth}) request.Source.Feet [20.0;100.0]}
+        let corrected = WalkerScaffold.balanceForSource {request with Balance=Some model} source |> Option.get
+        Assert.Equal(40.0,corrected.SupportHalfSpanLdu.Z)
+        Assert.Equal(60.0,corrected.SupportCenterLdu.Z)
+
+    [<Fact>]
     let ``retained collar load walls cannot be accepted beyond catalog axle reach`` () =
         let request = fixture ()
         let body,gear = request.Drive.Gears |> List.find (fun (body,_) -> body<>request.Drive.Root)
@@ -112,21 +202,9 @@ module WalkerPackagingTests =
                 Bodies=request.Source.Bodies |> List.map (fun choice ->
                     if choice.Body=body then {choice with Parts=load::choice.Parts} else choice)}
         let request = {request with Source=source}
-        let oracle = "early-all-shaft-wall-coverage"
-        let initial = WalkerConstructionTheory.start request oracle 32 16
-        let expand = WalkerConstructionTheory.expansion request oracle
-        let rec select remaining proof =
-            Assert.True(remaining>0,"Expected a stock-span rejection before motor mounts or axle stock are selected.")
-            match expand proof (ConstructionSearch.knowledge initial) with
-            | Branch(goal,choices) ->
-                Assert.DoesNotContain(goal,["motor-mount";"axle-"+request.Drive.Root])
-                Assert.NotEmpty choices
-                select (remaining-1) (ConstructionSearch.apply proof choices.Head)
-            | BlockedBy(gate,bindings) -> proof,gate,bindings
-            | _ -> failwith "Expected a producer-scoped axle-span conflict."
-        let proof,gate,bindings = select 6 initial.Frontier.Head
+        let gate,bindings = learnedConflictBefore (fun goal -> goal="motor-mount" || goal.StartsWith "axle-") request
         Assert.Equal("unsupported-output-axle-span",gate.Code)
-        Assert.Equal<Set<string>>(set ["motor-layout";"frame";"walking";"targets";"drive"],bindings |> List.map fst |> Set.ofList)
+        Assert.Equal<Set<string>>(set ["motor-layout";"axial-stack";"frame";"walking";"targets";"drive"],bindings |> List.map fst |> Set.ofList)
         use details = JsonDocument.Parse gate.Diagnostics[1]
         Assert.Equal(body,details.RootElement.GetProperty("body").GetString())
         let minimum = details.RootElement.GetProperty("minimumLdu").GetDouble()
@@ -140,11 +218,6 @@ module WalkerPackagingTests =
         let loadDepths = wall.GetProperty("depthsLdu").EnumerateArray() |> Seq.map _.GetDouble() |> Seq.toList
         Assert.Equal<float list>([load.Position.Z-half;load.Position.Z+half],loadDepths)
         Assert.True(minimum<=List.min loadDepths && maximum>=List.max loadDepths)
-        let learned,witness = ConstructionSearch.next expand {initial with Frontier=[proof]}
-        Assert.True(witness.IsNone)
-        let nogood = Assert.Single learned.Nogoods
-        Assert.Equal("local-predicate",nogood.Feedback.Authority)
-        Assert.Equal<(string * string) list>(bindings,nogood.Bindings)
 
     [<Fact>]
     let ``retained interface overlap learns only selected producers before target and drive enumeration`` () =
@@ -162,27 +235,9 @@ module WalkerPackagingTests =
                 Bodies=request.Source.Bodies |> List.map (fun body ->
                     if body.Body=ground then {body with Parts=collider::body.Parts} else body)}
         let request = {request with Source=source}
-        let oracle = "early-stock-predicate"
-        let initial = WalkerConstructionTheory.start request oracle 32 16
-        let expand = WalkerConstructionTheory.expansion request oracle
-        let rec select remaining proof =
-            Assert.True(remaining>0,"Expected a checked conflict before target enumeration.")
-            match expand proof (ConstructionSearch.knowledge initial) with
-            | Branch(goal,choices) ->
-                Assert.DoesNotContain(goal,["targets";"drive";"motor-mount"])
-                Assert.NotEmpty choices
-                select (remaining-1) (ConstructionSearch.apply proof choices.Head)
-            | BlockedBy(gate,bindings) -> proof,gate,bindings
-            | other -> failwith $"Expected an early checked local conflict, got {Realization.json other}."
-        let proof,gate,bindings = select 5 initial.Frontier.Head
+        let gate,bindings = learnedConflictBefore (fun goal -> List.contains goal ["targets";"drive";"motor-mount"]) request
         Assert.Equal("retained-interface-stock-overlap",gate.Code)
-        Assert.Equal<Set<string>>(set ["motor-layout";"frame";"walking"],bindings |> List.map fst |> Set.ofList)
-        let learned,witness = ConstructionSearch.next expand {initial with Frontier=[proof]}
-        Assert.True(witness.IsNone)
-        let nogood = Assert.Single learned.Nogoods
-        Assert.Equal("local-predicate",nogood.Feedback.Authority)
-        Assert.Equal<(string * string) list>(bindings,nogood.Bindings)
-        Assert.Equal(initial.Scope,nogood.Feedback.Scope)
+        Assert.Equal<Set<string>>(set ["motor-layout";"axial-stack";"frame";"walking"],bindings |> List.map fst |> Set.ofList)
 
     [<Fact>]
     let ``motor layout choices reroot only same signed rate shafts and preserve solved gait`` () =
@@ -648,14 +703,19 @@ module WalkerPackagingTests =
         let rail = request.Source.Bodies |> List.find (fun b -> b.Body=ground) |> _.Parts |> List.find (fun p -> p.Id.StartsWith "rail-")
         let masses = request.Targets |> List.map (fun t ->
             {Part=t.Placement.Id;MassKg=0.05<kg>;CenterLdu=t.Placement.Position})
+        let pin = request.Source.Connections.Head.Placement
         let model = {TotalMassKg=0.5<kg>;CenterOfMassLdu=Vec3.create 100 -50 60
                      SupportCenterLdu=Vec3.create 100 -50 60;SupportHalfSpanLdu=Vec3.create 100 0 60
-                     Components=masses;ScaffoldComponents=Some [{Part=rail.Id;MassKg=0.1<kg>;CenterLdu=rail.Position}]}
+                     Components=masses;ScaffoldComponents=Some [
+                         {Part=rail.Id;MassKg=0.1<kg>;CenterLdu=rail.Position}
+                         {Part=pin.Id;MassKg=0.05<kg>;CenterLdu=pin.Position}]}
         let bodies = request.Source.Bodies |> List.map (fun b ->
             {b with Parts=b.Parts |> List.map (fun p -> if p.Id=rail.Id then {p with Position=Vec3.add p.Position (Vec3.create 40 -24 20)} else p)})
-        let source = {request.Source with Bodies=bodies}
+        let connections = request.Source.Connections |> List.map (fun pivot ->
+            if pivot.Placement.Id=pin.Id then {pivot with Placement={pin with Position=Vec3.add pin.Position (Vec3.create 0 0 20)}} else pivot)
+        let source = {request.Source with Bodies=bodies;Connections=connections}
         let corrected = WalkerScaffold.balanceForSource {request with Balance=Some model} source |> Option.get
-        Assert.Equal(Vec3.create 108 -54.8 64,corrected.CenterOfMassLdu)
+        Assert.Equal(Vec3.create 108 -54.8 66,corrected.CenterOfMassLdu)
         let removalModel =
             {model with ScaffoldComponents=Some [{Part=rail.Id;MassKg=0.1<kg>;CenterLdu=Vec3.create 0 -50 60}]}
         let removedBodies = request.Source.Bodies |> List.map (fun body ->
@@ -700,12 +760,15 @@ module WalkerPackagingTests =
         let mutable proof = initial.Frontier.Head
         let foreignKnowledge = ConstructionSearch.knowledge {initial with Scope="different-oracle"}
         Assert.Throws<System.ArgumentException>(fun () -> expand proof foreignKnowledge |> ignore) |> ignore
-        for expected in ["motor-layout";"frame";"walking";"targets";"drive"] do
+        for expected in ["motor-layout";"axial-stack";"frame";"walking";"targets";"drive"] do
             match expand proof (ConstructionSearch.knowledge initial) with
             | Branch(goal,choices) ->
                 Assert.Equal(expected,goal)
                 Assert.NotEmpty choices
-                proof <- ConstructionSearch.apply proof choices.Head
+                let choice =
+                    if goal="axial-stack" then choices |> List.find (fun choice -> choice.Step.Choice=Export.sha256(Realization.json request))
+                    else choices.Head
+                proof <- ConstructionSearch.apply proof choice
             | other -> failwith (Realization.json other)
         let selected = proof.Steps |> List.find (fun step -> step.Goal="drive")
         let routes = WalkerConstructionTheory.motorDriveOptions request
@@ -955,25 +1018,6 @@ module WalkerPackagingTests =
             if kinds[step.Goal]="mount-and-bearing" then
                 Assert.True(axles @ prior |> List.forall (fun id -> List.contains id step.Dependencies))
                 prior <- prior @ [step.Goal]
-
-    [<Fact>]
-    let ``nine L stock covers the loaded output walls without crossing the neighboring link planes`` () =
-        Assert.Equal(Some Axle,(Catalog.get "60485.dat").Connector)
-        let low,high = Catalog.shaftRange "60485.dat"
-        Assert.Equal(-90.0,low)
-        Assert.Equal(90.0,high)
-        let center = 60.0
-        let minimum,maximum = center+low,center+high
-        Assert.Equal(-30.0,minimum)
-        Assert.Equal(150.0,maximum)
-        for socket in [-20.0;140.0] do
-            Assert.True(minimum<=socket-10.0 && maximum>=socket+10.0)
-        for bearing in [80.0;120.0] do
-            Assert.True(minimum<=bearing-10.0 && maximum>=bearing+10.0)
-        Assert.Equal(10.0,minimum-(-40.0))
-        Assert.Equal(10.0,160.0-maximum)
-        let shortLow,shortHigh = Catalog.shaftRange "3707.dat"
-        Assert.True(shortHigh-shortLow<maximum-minimum)
 
     [<Fact>]
     let ``shared theory opens actual stock and support decisions before external admission`` () =

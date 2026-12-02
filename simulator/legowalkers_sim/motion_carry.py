@@ -12,17 +12,20 @@ from .mass_layout import mass_layout_gate
 from .payload import load_profile
 
 POLICY = {
-    "version": "motion-first-carry-forward-v12",
+    "version": "motion-first-carry-forward-v13",
     "samples": 96, "groundClearanceLdu": 8,
-    "packagingVersion": "packaging-realization-v31",
-    "theoryVersion": "walker-construction-theory-v42",
+    "packagingVersion": "packaging-realization-v32",
+    "theoryVersion": "walker-construction-theory-v43",
     "constraintSolver": "z3-finite-construction-v2; required and frozen with the campaign compiler",
     "footClearance": "Validated one/two-plate stacks on aligned 3701 ankle bricks use nonpenetration checks; all other non-contact parts retain the requested margin.",
     "scaffold": "Plan a shared stock backbone and per-interface supports with bounded global backtracking; retain legacy relocations and the original frame. Conservative swept reservations, connector wall coverage and independent whole-assembly admission remain mandatory; connected is not certified rigid.",
     "chassisPlanning": {"version": "stock-chassis-planning-v2", "maximumPlans": 8, "maximumStatesPerPlan": 128,
                         "maximumRoutesPerSupport": 8, "maximumSegmentsPerMember": 4, "maximumFrameCandidates": 2},
     "chassisSupportRouting": "Joint socket/departure choices try both axial sides at 20/40 LDU. Interleave stock chains with existing bounded 2–5-beam bent routes before global support refinement; neither family may starve the other.",
-    "axleReachPreflight": "Compute all fixed bearing/load wall intervals before motor/axle choices. Unsupported catalogue spans learn only motor-layout/frame/walking/targets/drive bindings, with named wall-depth witnesses; later clearance and full engagement checks remain mandatory.",
+    "axleReachPreflight": "Compute all fixed bearing/load wall intervals before motor/axle choices. Unsupported catalogue spans learn only motor-layout/axial-stack/frame/walking/targets/drive bindings, with named wall-depth witnesses; later clearance and full engagement checks remain mandatory.",
+    "axialStackPlanning": {"version": "joint-axial-stack-planning-v1", "maximumStates": 2048,
+                          "maximumLayouts": 24, "maximumAlternatives": 12,
+                          "policy": "Before chassis reservation, jointly vary passive-link/crank layers by 0/+/-20/+/-40 LDU, including bounded stance-width changes. Refit real pivot pins and explore central gear planes and collar seats. Planar gait is fixed; fresh reservations, support estimates and independent admission remain mandatory."},
     "search": "Use growing 16..128-state depth-first slices, prioritize least-visited layout prefixes and checkpoint deferred alternatives. Propagate connector compatibility and resolve covered finite axle domains using exact scoped conflicts; truncated routes do not prove physical impossibility.",
     "maximumBuildAttempts": 4, "plateLayers": [1, 2],
     "preserves": "Reference walking motion and electrical control; old physical stock is realization advice.",
@@ -103,7 +106,8 @@ def _balance_model(layout, motor_part="motor", scaffold_parts=(), *, source=None
         scaffold_parts = set(scaffold_parts)
         if source is not None:
             parts = [part for body in source["bodies"] for part in body["parts"]] + source["mounts"]
-            scaffold_parts.update(part["id"] for part in parts if part["part"] in {"3713.dat", "4265c.dat"})
+            parts += [pivot["placement"] for pivot in source.get("connections", [])]
+            scaffold_parts.update(part["id"] for part in parts)
         scaffold_parts -= required
         selected = [component for component in components if component["partInstance"] in required]
         if len(selected) != 3 or {c["partInstance"] for c in selected} != required:

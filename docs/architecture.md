@@ -30,6 +30,43 @@ fabrication from equations alone. It reconstructs transmission, payload mounting
 and support obligations using bounded catalog-based alternatives. Ground and
 motion-space reservations filter routes before exact admission.
 
+`WalkerAxialStack` opens a `joint-axial-stack` production between motor-layout
+selection and chassis planning. It jointly searches transverse layer offsets
+for passive leg bodies (including feet) and their retained crank stock. Explicit
+leg-family roles share signed offsets across their instances; unbound legs keep
+independent domains. Ground interfaces, planar poses, linkage lengths, gearing
+ratios, timing and controls remain fixed. Stance width may change: contact-depth
+metadata follows the moved stock, support-width estimates are refreshed, and
+ground/clearance/admission checks are rerun rather than inheriting old approvals.
+
+The bounded layer domain is inherited or +/-20/40 LDU. Partial assignments must
+separate intended socket walls and fit a real smooth pin's full span. Completed
+layouts reuse the connection grammar's catalog pin/refacing/coverage productions,
+with bounded backtracking against occupied shafts and full original socket-wall
+coverage. Whole rigid bodies move together; rigid mounts are not detached to
+manufacture a layer choice. Cranks can slide on their driven axes, but their final
+axles must still cover every retained load. Foot stacks retain their construction
+and shift as units.
+
+Stack plans also try common gear planes at the foot-depth midpoint and +/-20 LDU,
+plus inherited planes, and seat collars against gear or proposed bearing walls.
+These collar recipes consequently change the derived bearing planes; this is
+not arbitrary bearing-topology synthesis. Static stock-span/overlap scores rank
+plans only. They are not swept-clearance certificates. The layer search permits
+2,048 states and 24 completed layouts, with first-layer quotas to prevent one
+crank layer from consuming the domain; each connector refinement permits 128
+states and four variants per pivot. Twelve outer alternatives prioritize the exact
+inherited request and retain representatives of distinct crank layers. Keeping the
+inherited stack first preserves existing construction paths within the unchanged
+outer search budget; the span/overlap score orders alternatives, not admission.
+Quotas, empty
+bounded domains and compiler rejections do not establish physical impossibility.
+Each chosen stack gets its own fresh gait reservation, chassis planning and
+downstream drive/support search. The carry-forward balance adapter captures
+measured moving-link and pivot masses as well as frame/collar masses; these
+construction-time estimates remain advisory, with final assembly mass and
+stability admission independently authoritative.
+
 `WalkerChassis` now owns a bounded plan/refine stage alongside relocation. A
 plan requires a shared horizontal backbone and a support for every independent
 fixed walking-interface component. It replaces inherited rails with catalog
@@ -100,7 +137,7 @@ motor mounts or axle stock. One shared measured requirement owns gear walls,
 proposed bearing walls, retained coaxial load walls and root motor sockets; actual
 stock refinement reuses that interval. If no catalog axle spans it, the diagnostic
 names the contributing wall depths and learns a predicate scoped only to
-motor-layout, frame, walking, target and drive choices. Earlier axle selections
+motor-layout, axial-stack, frame, walking, target and drive choices. Earlier axle selections
 and motor-mount alternatives cannot repair that fixed interval. This is early
 feasibility pruning, not a new bearing topology or an engagement certificate;
 stock centering, motor-channel checks, clearance and independent admission remain

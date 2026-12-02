@@ -107,7 +107,7 @@ type WalkerSupportPlanning = {
 }
 
 module WalkerPackaging =
-    let version = "packaging-realization-v31"
+    let version = "packaging-realization-v32"
     let maximumAttempts = 2
     let maximumAnchorChoices = 64
     let private zAxis = Vec3.create 0 0 1
@@ -610,6 +610,67 @@ module WalkerPackaging =
                 {body with Parts=parts})
             if changed then Some {request.Source with Bodies=bodies} else None
         [request.Source] @ ([false;true] |> List.choose repair) |> List.distinct
+
+    let internal compactDriveStacks (request: WalkerPackagingRequest) =
+        let _,removed = scaffold request
+        let seat onBearings =
+            let mutable occupied =
+                request.Source.Bodies |> List.collect _.Parts
+                |> List.filter (fun part -> not(removed.Contains part.Id) && (Catalog.gearTeeth part.Part).IsNone)
+            let bodies = request.Source.Bodies |> List.map (fun body ->
+                let gears = request.Drive.Gears |> List.filter (fun (id,_) -> id=body.Body) |> List.map snd
+                let originals = body.Parts |> List.filter (fun part -> (Catalog.gearTeeth part.Part).IsSome)
+                if gears.IsEmpty || originals.IsEmpty then body else
+                let planes =
+                    if onBearings then bearingPlanes request.Drive.InternalCompoundBearings gears
+                    else gears |> List.map _.Position.Z
+                {body with
+                    Parts=body.Parts |> List.map (fun collar ->
+                        if removed.Contains collar.Id || not(List.contains collar.Part ["3713.dat";"4265c.dat"])
+                           || abs collar.Rotation.Z.Z<0.999 then collar else
+                        let original = originals |> List.minBy (fun gear -> Vec3.distance gear.Position collar.Position)
+                        if abs(original.Position.X-collar.Position.X)>1e-6
+                           || abs(original.Position.Y-collar.Position.Y)>1e-6
+                           || abs(original.Position.Z-collar.Position.Z)<1e-6 then collar else
+                        let half = Catalog.socketHalfThickness collar.Part
+                        let depth =
+                            if collar.Position.Z<original.Position.Z then List.min planes-10.0-half
+                            else List.max planes+10.0+half
+                        let placed = {collar with Position={collar.Position with Z=depth}}
+                        if WalkerMotionSpace.fitsFixed [placed]
+                            ((occupied |> List.filter (fun part -> part.Id<>collar.Id)) @ (request.Drive.Gears |> List.map snd)) then
+                            occupied <- occupied |> List.map (fun part -> if part.Id=collar.Id then placed else part)
+                            placed
+                        else collar)})
+            {request with Source={request.Source with Bodies=bodies}}
+        [request;seat false;seat true] |> List.distinct
+
+    let internal axialStackScore (request: WalkerPackagingRequest) =
+        let ground = request.Program.Bodies |> List.find _.Grounded |> _.Id
+        let _,removed = scaffold request
+        match axleWallRequirements request removed ground with
+        | Error gate -> invalidArg "request" (Realization.json gate)
+        | Ok requirements ->
+            let mutable unreachable,overlaps = 0,0
+            let mutable span = 0.0
+            for requirement in requirements do
+                let minimum,maximum = float requirement.Minimum,float requirement.Maximum
+                span <- span+maximum-minimum
+                let stocks = spanningAxleStock requirement
+                if stocks.IsEmpty then unreachable <- unreachable+1 else
+                let obstacles =
+                    request.Source.Bodies |> List.filter (fun body -> body.Body<>ground && body.Body<>requirement.Body)
+                    |> List.collect _.Parts |> List.filter (fun part -> not(removed.Contains part.Id))
+                let collisions =
+                    stocks |> List.collect (fun stock ->
+                        let low,high = Catalog.shaftRange stock
+                        [(minimum+maximum-low-high)/2.0;maximum-high;minimum-low]
+                        |> List.map (fun depth ->
+                            let axle = {requirement.RequestedAxle with Part=stock;Position={requirement.RequestedAxle.Position with Z=depth}}
+                            WalkerMotionSpace.fixedConflicts [axle] obstacles |> List.length))
+                    |> List.min
+                overlaps <- overlaps+collisions
+            unreachable,overlaps,span
 
     let walkingInterfaceConflicts (request: WalkerPackagingRequest) screened =
         let walking = {request with Drive={request.Drive with Gears=[]}}
